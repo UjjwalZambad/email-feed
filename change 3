@@ -1,0 +1,40 @@
+"Redraws the feed" means the whole email list is rebuilt from scratch.
+
+Every 15 seconds the polling calls loadCaseEmails(caseId, true). That function fetches all of the case's emails again and then calls renderEmailFeedPage, which replaces the HTML inside #emailFeedContent. Anything the user was doing in the feed is lost:
+
+Pagination goes back to page 1.
+Expanded email rows collapse.
+Scroll position may jump to the top.
+The list may flicker briefly.
+How to avoid it
+Check only the new email's status, and redraw the feed once, when it changes. In startEmailStatusPolling, replace the body of setInterval(function () { ... }, 15000); with:
+
+js
+attempts++;
+
+const feedClosed = isMobile
+    ? !$("#mobileEmailFeed_" + caseId).length
+    : !$("#emailFeedDrawer").is(":visible");
+
+if (attempts > maxAttempts || feedClosed) {
+    clearInterval(emailStatusPollTimer);
+    return;
+}
+
+safeAjax({
+    type: "GET",
+    headers: { "Cache-Control": "no-cache" },
+    url: "/_api/emails?$select=statuscode&$filter=activityid eq " + normalizeGuid(emailId) +
+         buildEmailCacheBuster(true),
+    success: function (res) {
+        const rec = res.value && res.value[0];
+        if (rec && rec.statuscode !== 6) {
+            clearInterval(emailStatusPollTimer);
+            if (isMobile) {
+                loadMobileEmailFeed(caseId, $("#mobileEmailFeed_" + caseId), true);
+            } else {
+                loadCaseEmails(caseId, true);
+            }
+        }
+    }
+});
