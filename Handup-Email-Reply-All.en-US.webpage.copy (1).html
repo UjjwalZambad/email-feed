@@ -30,6 +30,85 @@
     </iframe>
 </noscript>
 <!-- End Google Tag Manager (noscript) -->
+
+<script>
+(function () {
+   var p = new URLSearchParams(window.location.search);
+   if (p.get("mode") !== "popup" && window.self === window.top) return;
+   document.documentElement.classList.add("reply-popup-mode");
+   document.documentElement.setAttribute("data-nav-state", "collapsed");
+   var s = document.createElement("style");
+s.id = "replyPopupModeStyles";
+   s.textContent = `
+       html.reply-popup-mode header,
+       html.reply-popup-mode footer,
+       html.reply-popup-mode .navbar,
+       html.reply-popup-mode .navbar-inverse,
+       html.reply-popup-mode .side-nav,
+       html.reply-popup-mode #vertical-nav,
+       html.reply-popup-mode #catAssistantGlobalContainer {
+           display: none !important;
+       }
+       /* Remove the left space reserved for the side nav */
+       html.reply-popup-mode body,
+       html.reply-popup-mode main,
+       html.reply-popup-mode #mainContent,
+       html.reply-popup-mode .wrapper-body,
+       html.reply-popup-mode .page-content,
+       html.reply-popup-mode .page_section,
+       html.reply-popup-mode body > div:not(#emailNotification):not(#uploadModal) {
+           margin-left: 0 !important;
+           padding-left: 0 !important;
+           left: 0 !important;
+           width: 100% !important;
+           max-width: 100% !important;
+       }
+       html.reply-popup-mode body {
+           margin: 0 !important;
+           padding: 0 !important;
+       }
+       html.reply-popup-mode .container,
+       html.reply-popup-mode .container-fluid,
+       html.reply-popup-mode .row,
+       html.reply-popup-mode .sectionBlockLayout,
+       html.reply-popup-mode .columnBlockLayout {
+           max-width: 100% !important;
+           width: 100% !important;
+           margin: 0 !important;
+           padding: 0 !important;
+       }
+       html.reply-popup-mode .compose-wrapper {
+           padding: 10px !important;
+       }
+   `;
+   document.head.appendChild(s);
+   // Remove the left margin the portal puts on <body> for the side nav
+   function fixBodyMargin() {
+       var b = document.body;
+       if (!b) return;
+       b.classList.remove("nav-expanded");
+       b.style.setProperty("margin-left", "0", "important");
+       b.style.setProperty("padding-left", "0", "important");
+   }
+   fixBodyMargin();
+   document.addEventListener("DOMContentLoaded", fixBodyMargin);
+   window.addEventListener("load", fixBodyMargin);
+   // If the portal adds "nav-expanded" back later, remove it again
+   if (document.body) {
+       new MutationObserver(function () {
+           if (document.body.classList.contains("nav-expanded")) {
+               fixBodyMargin();
+           }
+       }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+   }
+})();
+function notifyParentReplyAllReady() {
+   if (window.parent && window.parent !== window) {
+       window.parent.postMessage({ type: "replyAllReady" }, window.location.origin);
+   }
+}
+</script>
+
 <div class="row sectionBlockLayout text-start" style="min-height:auto;padding:8px;">
     <div class="container" style="display:flex;flex-wrap:wrap;max-width:100%;">
 
@@ -555,7 +634,18 @@
 </div>
 
 <script>
-    var queueId = "{{ settings["SendEmail/Queue"] }}";
+    {% fetchxml ccsQueue %}
+<fetch top="1">
+<entity name="cat_ccs_configuration">
+<attribute name="cat_value" />
+<filter>
+<condition attribute="cat_key" operator="eq" value="CustomerSupportMailboxQueue" />
+<condition attribute="statecode" operator="eq" value="0" />
+</filter>
+</entity>
+</fetch>
+{% endfetchxml %}
+var queueId = "{{ ccsQueue.results.entities[0].cat_value }}";
     var currentContactId = "{{ user.id }}";
 </script>
 
@@ -564,7 +654,7 @@
     let originalEmail = null;
     let currentCaseId = null;
     let selectedFiles = [];
-    let recipientContactId = null;
+    let recipientsPromise = Promise.resolve([])
 
             // Example value: jpg,jpeg,png,gif,svg,js,css,zip,doc,docx,xls,xlsx,ppt,pptx,pdf,woff,ttf
         window.caseAttachmentAllowedFileTypesRaw =
@@ -698,49 +788,6 @@ $(document).ready(function () {
 
     currentCaseId = params.get("caseid");
 
-    if (mode === "popup") {
-
-    const css = `
-        header,
-        footer,
-        .navbar,
-        .navbar-inverse,
-        .side-nav,
-        #vertical-nav{
-            display:none !important;
-        }
-
-        html, body{
-            margin:0 !important;
-            padding:0 !important;
-            overflow:auto;
-        }
-
-        .container,
-        .container-fluid,
-        .row,
-        .sectionBlockLayout,
-        .columnBlockLayout{
-            max-width:100% !important;
-            width:100% !important;
-            margin:0 !important;
-            padding:0 !important;
-        }
-
-        #replyEmailContainer{
-            margin:0 !important;
-            padding:0 !important;
-        }
-
-        .compose-wrapper{
-            padding:10px !important;
-        }
-    `;
-
-    $("<style>")
-        .text(css)
-        .appendTo("head");
-}
 
     if (!emailId) {
 
@@ -749,6 +796,8 @@ $(document).ready(function () {
                 Email Id missing from URL.
             </div>
         `);
+
+        notifyParentReplyAllReady();
 
         return;
     }
@@ -877,45 +926,40 @@ function validateSelectedFiles(files) {
 // }
 
 
-function loadRecipientContact(emailAddress){
-
-    if(!emailAddress){
-        return;
-    }
-
-    webapi.safeAjax({
-
-        type: "GET",
-
-        url:
-            "/_api/contacts" +
-            "?$select=contactid,emailaddress1" +
-            "&$filter=emailaddress1 eq '" +
-            emailAddress +
-            "'",
-
-        success: function(result){
-
-            recipientContactId =
-                result.value?.[0]?.contactid || null;
-
-            console.log(
-                "Recipient Contact ID:",
-                recipientContactId
-            );
-        },
-
-        error: function(xhr){
-
-            console.error(
-                "Failed to load recipient contact",
-                xhr
-            );
-
-        }
-
-    });
-
+function getJson(url) {
+   return new Promise(function (resolve) {
+       webapi.safeAjax({ type: "GET", url: url })
+           .done(function (r) { resolve(r); })
+           .fail(function () { resolve({ value: [] }); });
+   });
+}
+async function resolveRecipient(address) {
+   const safe = encodeURIComponent(address.replace(/'/g, "''"));
+   const c = await getJson("/_api/contacts?$select=contactid&$filter=emailaddress1 eq '" + safe + "'");
+   if (c.value && c.value[0]) {
+       return { "partyid_contact@odata.bind": `/contacts(${c.value[0].contactid})`, participationtypemask: 2 };
+   }
+   const q = await getJson("/_api/queues?$select=queueid&$filter=emailaddress eq '" + safe + "'");
+   if (q.value && q.value[0]) {
+       return { "partyid_queue@odata.bind": `/queues(${q.value[0].queueid})`, participationtypemask: 2 };
+   }
+   console.warn("Recipient not found as contact or queue:", address);
+   return null;
+}
+function resolveRecipients(toRecipients) {
+   const addresses = [...new Set(
+       (toRecipients || "").split(";").map(a => a.trim().toLowerCase()).filter(Boolean)
+   )];
+   return Promise.all(addresses.map(resolveRecipient)).then(function (list) {
+       const seen = new Set();
+       return list.filter(function (p) {
+           if (!p) return false;
+           const key = JSON.stringify(p);
+           if (seen.has(key)) return false;
+           seen.add(key);
+           return true;
+       });
+   });
 }
 
 function loadEmail(emailId){
@@ -940,12 +984,7 @@ function loadEmail(emailId){
 
             originalEmail = email;
 
-            const recipientEmail =
-                (email.torecipients || "")
-                    .split(";")[0]
-                    .trim();
-
-            loadRecipientContact(recipientEmail);
+            recipientsPromise = resolveRecipients(email.torecipients);
 
             renderCompose(email);
 
@@ -958,11 +997,13 @@ function loadEmail(emailId){
 
             $("#replyEmailContainer").html(`
                 <div class="error-message">
-                    {{ snippets['CAT_Error_EmailFail'] }}
+                    Failed to load email.
                     <br><br>
                     ${xhr.responseText || ""}
                 </div>
             `);
+
+            notifyParentReplyAllReady();
 
         }
 
@@ -1218,6 +1259,7 @@ function renderCompose(email){
             $(".compose-title").hide();
 
             $(".button-section").hide();
+            notifyParentReplyAllReady();
 
         }
 
@@ -1357,11 +1399,18 @@ function showNotification(message, type) {
     }, 5000);
 }
 
-function createReplyEmail(replyHtml){
+async function createReplyEmail(replyHtml){
+   let recipientParties = await recipientsPromise;
+   if (!recipientParties.length) {
+       recipientParties = [{
+           "partyid_queue@odata.bind": `/queues(${queueId})`,
+           participationtypemask: 2
+       }];
+   }
+   console.log("Recipient parties:", recipientParties);
+   if(!currentCaseId){
 
-    if(!currentCaseId){
-        // alert("Case Id not found.");
-        alert("{{ snippets['CAT_Error_NoCase'] }}");
+        alert("Case Id not found.");
         return;
     }
 
@@ -1374,16 +1423,8 @@ function createReplyEmail(replyHtml){
     subject: replySubject,
     description: replyHtml,
     email_activity_parties: [
-    {
-        "partyid_queue@odata.bind":
-            `/queues(${queueId})`,
-        participationtypemask: 1
-    },
-    {
-        "partyid_contact@odata.bind":
-            `/contacts(${recipientContactId})`,
-        participationtypemask: 2
-    }
+   { "partyid_queue@odata.bind": `/queues(${queueId})`, participationtypemask: 1 },
+   ...recipientParties
 ],
 
     sender: originalEmail.sender,
@@ -1418,10 +1459,9 @@ function createReplyEmail(replyHtml){
 
     if(!entityUri){
 
-        // alert(
-        //     "Email created but could not retrieve Email ID."
-        // );
-        alert("{{ snippets['CAT_Error_EmailCreated'] }}");
+        alert(
+            "Email created but could not retrieve Email ID."
+        );
 
         return;
     }
@@ -1439,10 +1479,9 @@ function createReplyEmail(replyHtml){
 
     if(!emailId){
 
-        // alert(
-        //     "Unable to determine Email ID."
-        // );
-        alert("{{ snippets['CAT_Error_UnableEmail'] }}");
+        alert(
+            "Unable to determine Email ID."
+        );
 
         return;
     }
@@ -1459,7 +1498,7 @@ function createReplyEmail(replyHtml){
     })
 
 ).then(function () {
-    console.log("Calling flow for email:", emailId);
+
     return triggerSendEmailFlow(emailId);
 
 })
@@ -1470,6 +1509,13 @@ function createReplyEmail(replyHtml){
         "success"
     );
     setParentSendButtonState(false);
+
+    if (window.parent && window.parent !== window) {
+       window.parent.postMessage(
+           { type: "replyAllSent", caseId: currentCaseId },
+           window.location.origin
+       );
+   }
 
 })
 .catch(function (error) {
@@ -1508,12 +1554,8 @@ function createReplyEmail(replyHtml){
                 xhr.status
             );
 
-            // showNotification(
-            //     "Email cannot be sent at this time. Please try again later.",
-            //     "error"
-            // );
             showNotification(
-                "{{ snippets['CAT_Error_EmailNotSent'] }}",
+                "Email cannot be sent at this time. Please try again later.",
                 "error"
             );
             setParentSendButtonState(false);
@@ -1865,8 +1907,7 @@ $(document).on(
 
         if(!replyHtml.trim()){
 
-            // alert("Please enter a reply.");
-            alert("{{ snippets['CAT_Error_EnterReply'] }}");
+            alert("Please enter a reply.");
 
             return;
         }
@@ -1920,8 +1961,7 @@ window.triggerReplyAllSend = function(){
 
     if(!text){
 
-        // alert("Please enter a reply.");
-        alert("{{ snippets['CAT_Error_EnterReply'] }}");
+        alert("Please enter a reply.");
         return;
     }
 

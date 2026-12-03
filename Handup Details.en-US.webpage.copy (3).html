@@ -42,17 +42,32 @@
   var catHandupFromParam = catHandupUrlParams.get("from");
   var catHandupIdParam = (catHandupUrlParams.get("id") || "").replace(/[{}]/g, "").toLowerCase().trim();
  
+  function catHandupNormId(v) {
+      return String(v || "").replace(/[{}]/g, "").toLowerCase().trim();
+  }
+ 
   var catHandupReturnUrl = "";
   var catHandupReturnId = "";
   try {
       catHandupReturnUrl = sessionStorage.getItem("handupSearchReturnUrl") || "";
-      catHandupReturnId = sessionStorage.getItem("handupSearchReturnCaseId") || "";
+      catHandupReturnId = catHandupNormId(sessionStorage.getItem("handupSearchReturnCaseId"));
+ 
+      // Predictive search may have saved this record under the Case keys
+      if (catHandupReturnUrl === "" || catHandupReturnId !== catHandupIdParam) {
+          var catHandupAltUrl = sessionStorage.getItem("caseSearchReturnUrl") || "";
+          var catHandupAltId = catHandupNormId(sessionStorage.getItem("caseSearchReturnCaseId"));
+          if (catHandupAltUrl !== "" && catHandupAltId === catHandupIdParam) {
+              catHandupReturnUrl = catHandupAltUrl;
+              catHandupReturnId = catHandupAltId;
+          }
+      }
   } catch (e) { }
  
   var catHandupCameFromSearch =
       catHandupFromParam === "search" &&
       catHandupReturnUrl !== "" &&
       catHandupReturnId === catHandupIdParam;
+ 
  
   /*
    * Opened directly (new tab / pasted link): remove the search
@@ -265,13 +280,34 @@ a.back-btn#caseBackBtn{
    gap:10px;
 }
 
-#replyAllPopupFrame{
-   flex:1;
-   width:100%;
-   border:none;
-   overflow-x: hidden;
-   overflow-y: auto;
+.reply-all-frame-wrapper{
+  flex:1;
+  position:relative;
+  min-height:0;
 }
+#replyAllPopupFrame{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  border:none;
+  overflow-x:hidden;
+  overflow-y:auto;
+  visibility:hidden;
+}
+#replyAllPopupFrame.frame-ready{ visibility:visible; }
+.reply-all-loader{
+  position:absolute; inset:0;
+  display:flex; align-items:center; justify-content:center;
+  background:#fff; z-index:2;
+}
+.reply-all-spinner{
+  width:40px; height:40px;
+  border:4px solid #e5e5e5; border-top-color:#ffcd11;
+  border-radius:50%;
+  animation:replyAllSpin .8s linear infinite;
+}
+@keyframes replyAllSpin{ to{ transform:rotate(360deg); } }
 
 #closeReplyAllBtn{
    border:none;
@@ -683,6 +719,13 @@ a.back-btn#caseBackBtn{
     color: #005a9c;
 }
   </style>
+
+  <script>
+  if (window.self !== window.top) {
+      document.documentElement.classList.add("handup-in-popup");
+  }
+</script>
+
   <div id="caseTopHeader"></div>
 <a href="javascript:void(0);" class="back-btn" id="caseBackBtn" style="display:none;">← Back to Search Results</a>
 <div class="row sectionBlockLayout text-start" style="min-height: auto;">
@@ -1004,7 +1047,7 @@ a.back-btn#caseBackBtn{
   </div>
    <div>
      <label>Description</label>
-     <p>${data.description || "-"}</p>
+     <div class="case-description-value">${data.description || "-"}</div>
   </div>
  
 
@@ -1095,7 +1138,7 @@ a.back-btn#caseBackBtn{
   </div>
   <div>
      <label>Description</label>
-     <p>${data.description || "-"}</p>
+     <div class="case-description-value">${data.description || "-"}</div>
   </div>
   
   <div>
@@ -1750,79 +1793,17 @@ function loadCaseEmailsGrid(panel, caseId, page){
                 `;
 
                 panel.html(html);
-                if (
-                    (isDealerUser || isInternalCustomerUser) &&
-                    isCustomerRequestedFromCase
-                ) {
-
-                    panel.find(".email-action-btn")
-                        .prop("disabled", true)
-                        .attr(
-                            "title",
-                            "Reply All is not allowed because Requested From contact has Customer persona."
-                        );
-                }
-
-                if (isDealerUser || isInternalCustomerUser) {
-
-                    panel.find(".email-action-btn").each(function () {
-
-                        const btn = $(this);
-
-                        const emailAddress =
-                            (btn.data("to") || "")
-                                .replace(";", "")
-                                .trim();
-
-                        safeAjax({
-                            type: "GET",
-                            url:
-                                "/_api/contacts" +
-                                "?$select=cat_persona,emailaddress1" +
-                                "&$filter=emailaddress1 eq '" +
-                                emailAddress +
-                                "'",
-
-                            success: function (res) {
-
-                                const persona =
-                                    res.value?.[0]?.[
-                                        "cat_persona@OData.Community.Display.V1.FormattedValue"
-                                    ] || "";
-
-                                // Dealer validation
-                                if (
-                                    isDealerUser &&
-                                    (
-                                        persona === "Customer" 
-                                    )
-                                ) {
-
-                                    btn.prop("disabled", true);
-
-                                    btn.attr(
-                                        "title",
-                                        "Dealer cannot directly message customer."
-                                    );
-                                }
-
-                                // Internal Customer validation
-                                if (
-                                    isInternalCustomerUser &&
-                                    persona === "Customer"
-                                ) {
-
-                                    btn.prop("disabled", true);
-
-                                    btn.attr(
-                                        "title",
-                                        "Reply All is not allowed for Customer recipients."
-                                    );
-                                }
-                            }
-                        });
-                    });
-                }
+               if (
+                   (isDealerUser || isInternalCustomerUser) &&
+                   isCustomerRequestedFromCase
+               ) {
+                   panel.find(".email-action-btn")
+                       .prop("disabled", true)
+                       .attr(
+                           "title",
+                           "Reply All is not allowed because Requested From contact has Customer persona."
+                       );
+               }
 
                 panel.find(".prev-page").on(
                     "click",
@@ -2079,152 +2060,73 @@ $(document).on(
 );
 
 $(document).on(
-    "click",
-    ".email-action-btn",
-    function (e) {
-        if (
-            (isDealerUser || isInternalCustomerUser) &&
-            isCustomerRequestedFromCase
-        ) {
-            e.preventDefault();
-            e.stopPropagation();
-
-            alert(
-                "Reply All is not allowed because Requested From contact has Customer persona."
-            );
-
-            return;
-        }
-
-        e.preventDefault();
-        e.stopPropagation();
-
-        const emailId = $(this).data("id");
-        const caseId = $(this).data("caseid");
-        markEmailAsRead(emailId);
-
-        const emailAddress =
-        ($(this).data("to") || "")
-            .split(";")[0]
-            .trim();
-
-        if (!isDealerUser && !isInternalCustomerUser) {
-
-            openReplyAll(emailId, caseId);
-            return;
-        }
-        console.log("isDealerUser:", isDealerUser);
-        console.log("Email Address:", emailAddress);
-
-        safeAjax({
-            type: "GET",
-            url:
-                "/_api/contacts" +
-                "?$select=cat_persona,emailaddress1" +
-                "&$filter=emailaddress1 eq '" +
-                emailAddress +
-                "'",
-
-            success: function(res) {
-
-                const persona =
-                    res.value?.[0]?.[
-                        "cat_persona@OData.Community.Display.V1.FormattedValue"
-                    ] || "";
-
-                // Dealer validation
-                if (
-                    isDealerUser &&
-                    (
-                        persona === "Customer" ||
-                        persona === "Miscellaneous"
-                    )
-                ) {
-
-                    // alert(
-                    //     "Dealer cannot directly message customer."
-                    // );
-                    alert("{{ snippets['CAT_Error_DeaNoMsgCust'] }}");
-
-                    return;
-                }
-
-                // Internal Customer validation
-                if (
-                    isInternalCustomerUser &&
-                    persona === "Customer"
-                ) {
-
-                    alert(
-                        "Internal Customer Persona users cannot Reply All to Customer recipients."
-                    );
-
-                    return;
-                }
-
-                openReplyAll(emailId, caseId);
-            },
-
-            error: function() {
-
-                // alert(
-                //     "Unable to validate recipient persona."
-                // );
-                alert("{{ snippets['CAT_Error_UnableReceipient'] }}");
-            }
-        });
-    }
+   "click",
+   ".email-action-btn",
+   function (e) {
+       if (
+           (isDealerUser || isInternalCustomerUser) &&
+           isCustomerRequestedFromCase
+       ) {
+           e.preventDefault();
+           e.stopPropagation();
+           alert(
+               "Reply All is not allowed because Requested From contact has Customer persona."
+           );
+           return;
+       }
+       e.preventDefault();
+       e.stopPropagation();
+       const emailId = $(this).data("id");
+       const caseId = $(this).data("caseid");
+       markEmailAsRead(emailId);
+       openReplyAll(emailId, caseId);
+   }
 );
-
-function openReplyAll(emailId, caseId) {
-
-    if(
-        window.parent &&
-        window.parent !== window &&
-        typeof window.parent.openReplyAllModal === "function"
-    ){
-
-        window.parent.openReplyAllModal(
-            emailId,
-            caseId
-        );
-
-        return;
-    }
-
-    currentReplyAllUrl =
-        window.location.origin +
-        "/en-US/handup-email-reply-all" +
-        "?emailid=" + encodeURIComponent(emailId) +
-        "&caseid=" + encodeURIComponent(caseId) +
-        "&mode=popup";
-
-    $("#replyAllPopupFrame")
-        .attr("src", currentReplyAllUrl);
-
-    $("#replyAllPopupModal")
-        .css("display","flex")
-        .hide()
-        .fadeIn(200);
+let replyAllPopupTimer = null;
+function revealReplyAllPopup() {
+   clearTimeout(replyAllPopupTimer);
+   $("#replyAllPopupLoader").hide();
+   $("#replyAllPopupFrame").addClass("frame-ready");
 }
-// CLOSE (X)
-
-$(document).on("click", "#closeReplyAllBtn", function () {
-
-    $("#replyAllPopupModal").fadeOut(200);
-    $("#replyAllPopupFrame").attr("src", "");
-
+function resetReplyAllPopup() {
+   clearTimeout(replyAllPopupTimer);
+   $("#replyAllPopupFrame").off("load.replyAll")
+       .removeClass("frame-ready").attr("src", "about:blank");
+   $("#replyAllPopupLoader").show();
+}
+// The Reply All page sends this once the form is ready
+window.addEventListener("message", function (e) {
+   if (e.origin === window.location.origin &&
+       e.data && e.data.type === "replyAllReady") {
+       revealReplyAllPopup();
+   }
 });
-
-// CLOSE (bottom button)
-
-$(document).on("click", ".close-replyall-btn", function () {
-
-    $("#replyAllPopupModal").fadeOut(200);
-    $("#replyAllPopupFrame").attr("src", "");
-
+function openReplyAll(emailId, caseId) {
+   if (window.parent && window.parent !== window &&
+       typeof window.parent.openReplyAllModal === "function") {
+       window.parent.openReplyAllModal(emailId, caseId);
+       return;
+   }
+   currentReplyAllUrl = window.location.origin +
+       "/en-US/handup-email-reply-all" +
+       "?emailid=" + encodeURIComponent(emailId) +
+       "&caseid=" + encodeURIComponent(caseId) +
+       "&mode=popup";
+   const $frame = $("#replyAllPopupFrame");
+   $frame.removeClass("frame-ready");
+   $("#replyAllPopupLoader").show();
+   $frame.off("load.replyAll").on("load.replyAll", function () {
+       if (!this.src || this.src === "about:blank") return;
+       clearTimeout(replyAllPopupTimer);
+       replyAllPopupTimer = setTimeout(revealReplyAllPopup, 4000); // fallback
+   });
+   $frame.attr("src", currentReplyAllUrl);
+   $("#replyAllPopupModal").css("display", "flex").hide().fadeIn(200);
+}
+// CLOSE (X) and bottom Close button
+$(document).on("click", "#closeReplyAllBtn, .close-replyall-btn", function () {
+   $("#replyAllPopupModal").fadeOut(200, resetReplyAllPopup);
 });
-
 // OPEN IN NEW TAB
 
 $(document).on("click", "#popupSendBtn", function () {
@@ -2248,14 +2150,25 @@ $(document).on("click", "#popupSendBtn", function () {
     }
 
 });
+
+window.addEventListener("message", function (e) {
+   if (e.origin !== window.location.origin) return;
+   if (!e.data || e.data.type !== "replyAllSent") return;
+   setTimeout(function () {
+       // Close the Compose Email popup
+       $("#replyAllPopupModal").fadeOut(200);
+       $("#replyAllPopupFrame").attr("src", "");
+       // Switch to the Email Feed tab (this also reloads the emails)
+       $(".case-tab[data-tab='email']").first().trigger("click");
+   }, 1500);
+});
 // CLICK OUTSIDE TO CLOSE
 
 $(document).on("click", "#replyAllPopupModal", function (e) {
 
     if (e.target === this) {
 
-        $("#replyAllPopupModal").fadeOut(200);
-        $("#replyAllPopupFrame").attr("src", "");
+        $("#replyAllPopupModal").fadeOut(200, resetReplyAllPopup);
 
     }
 
@@ -2478,158 +2391,306 @@ $(document).on("click", "#replyAllPopupModal", function (e) {
       return match[1].trim();
   }
 
+    const CASE_ATTACHMENT_FORMATTED = "OData.Community.Display.V1.FormattedValue";
+  const CASE_EMAIL_ATTACHMENT_CHUNK = 15;
+
+  const CASE_ENTITY_ATTACHMENT_API = {
+      entitySetName: "msdyn_entityattachments",
+      fileColumn: "msdyn_fileblob"
+  };
+
   function loadCaseAttachments(caseId, panel) {
       const tbody = panel.find(".case-attachments-table tbody");
       const summary = panel.find(".case-attachments-summary");
-
       const cleanCaseId = cleanGuid(caseId);
 
-      panel.find(".case-attachment-message")
-          .removeClass("error success info")
-          .text("");
+      // Only the latest request may render
+      const requestToken = String(Date.now()) + Math.random();
+      panel.attr("data-attachments-request", requestToken);
 
+      panel.find(".case-attachment-message").removeClass("error success info").text("");
       summary.text("Attachments");
       tbody.html(`<tr><td colspan="5">Loading...</td></tr>`);
 
-      const url =
-          "/_api/annotations" +
-          "?$select=annotationid,subject,notetext,filename,filesize,modifiedon,mimetype,isdocument,_ownerid_value,_objectid_value" +
-          "&$filter=_objectid_value eq " + cleanCaseId + " and isdocument eq true" +
-          "&$orderby=modifiedon desc";
+      $.when(
+          getCaseNoteAttachments(cleanCaseId),
+          getCaseEmailAttachments(cleanCaseId),
+          getCaseEntityAttachments(cleanCaseId)
+      ).then(
+          function (noteRows, emailRows, entityRows) {
+              if (panel.attr("data-attachments-request") !== requestToken) return;
+
+              const allRows = (noteRows || []).concat(emailRows || []).concat(entityRows || []);
+              allRows.sort(function (a, b) { return (b.sortDate || 0) - (a.sortDate || 0); });
+
+              renderCaseAttachmentRows(allRows, panel);
+          },
+          function (xhr) {
+              if (panel.attr("data-attachments-request") !== requestToken) return;
+
+              console.error("Attachment load failed", xhr && xhr.status, xhr && xhr.responseText);
+              summary.text("Attachments");
+              tbody.html(`<tr><td colspan="5" class="case-attachments-empty">Unable to load attachments</td></tr>`);
+              showCaseAttachmentMessage(panel, "error",
+                  "{{ snippets['CAT_Error_UnableToLoad'] }}" + " " + (xhr ? xhr.status : ""));
+          }
+      );
+  }
+
+  // ---------- Source 1: Notes (annotation) ----------
+  function getCaseNoteAttachments(cleanCaseId) {
+      const result = $.Deferred();
 
       safeAjax({
           type: "GET",
-          url: url,
+          url: "/_api/annotations" +
+              "?$select=annotationid,subject,notetext,filename,filesize,modifiedon,mimetype,_ownerid_value" +
+              "&$filter=_objectid_value eq " + cleanCaseId + " and isdocument eq true" +
+              "&$orderby=modifiedon desc",
           contentType: "application/json",
           headers: {
               "Accept": "application/json",
-              "Prefer": 'odata.include-annotations="OData.Community.Display.V1.FormattedValue"'
-          },
-          success: function (response) {
-              renderCaseAttachmentRows(response.value || [], panel);
-          },
-          error: function (xhr) {
-              console.error("Attachment load failed");
-              console.error("Status:", xhr.status);
-              console.error("Response:", xhr.responseText);
-
-              summary.text("Attachments");
-
-              tbody.html(`
-                  <tr>
-                    <td colspan="5" class="case-attachments-empty">
-                        {{ snippets['CAT_Error_UnableToLoad'] }}
-                    </td>
-                  </tr>
-              `);
-
-            //   showCaseAttachmentMessage(
-            //       panel,
-            //       "error",
-            //       "Unable to load attachments. Status: " +
-            //       xhr.status +
-            //       ". Check console responseText for the exact Web API error."
-            //   );
-            showCaseAttachmentMessage(
-                panel,
-                "error",
-                "{{ snippets['CAT_Error_UnableToLoad'] }}" +
-                " " +
-                xhr.status +
-                ". Check console responseText for the exact Web API error."
-            );
+              "Prefer": 'odata.include-annotations="' + CASE_ATTACHMENT_FORMATTED + '"'
           }
-      });
+      })
+      .done(function (response) {
+          result.resolve((response.value || []).map(function (item) {
+              let owner = getPortalUploadedByName(item.notetext) ||
+                  item["_ownerid_value@" + CASE_ATTACHMENT_FORMATTED] || "-";
+
+              if (owner.indexOf("PPMI-") >= 0 || owner.indexOf("powerpagesmanagedidentity") >= 0) {
+                  owner = (window.portalCurrentContact && window.portalCurrentContact.name) || "-";
+              }
+
+              return {
+                  id: item.annotationid,
+                  source: "note",
+                  filename: item.filename,
+                  title: item.subject || removeCaseAttachmentExtension(item.filename) || item.filename || "-",
+                  owner: owner,
+                  dateLabel: item["modifiedon@" + CASE_ATTACHMENT_FORMATTED] || formatCaseAttachmentDate(item.modifiedon),
+                  sortDate: item.modifiedon ? new Date(item.modifiedon).getTime() : 0,
+                  filesize: item.filesize
+              };
+          }));
+      })
+      .fail(function (xhr) { result.reject(xhr); });
+
+      return result.promise();
   }
 
-  function cleanGuid(value) {
-      return String(value || "")
-          .replace("{", "")
-          .replace("}", "")
-          .trim();
+  // ---------- Source 2: Email attachments (activitymimeattachment) ----------
+  function getCaseEmailAttachments(cleanCaseId) {
+      const result = $.Deferred();
+
+      safeAjax({
+          type: "GET",
+          url: "/_api/emails?$select=activityid,subject,sender,createdon" +
+              "&$filter=_regardingobjectid_value eq " + cleanCaseId,
+          contentType: "application/json",
+          headers: { "Accept": "application/json" }
+      })
+      .done(function (emailResponse) {
+          const emails = emailResponse.value || [];
+          if (!emails.length) { result.resolve([]); return; }
+
+          const emailById = {};
+          emails.forEach(function (email) { emailById[normalizeGuid(email.activityid)] = email; });
+
+          const emailIds = Object.keys(emailById);
+          const calls = [];
+
+          for (let i = 0; i < emailIds.length; i += CASE_EMAIL_ATTACHMENT_CHUNK) {
+              const filter = emailIds.slice(i, i + CASE_EMAIL_ATTACHMENT_CHUNK)
+                  .map(function (id) { return "_objectid_value eq " + id; })
+                  .join(" or ");
+
+              calls.push(safeAjax({
+                  type: "GET",
+                  url: "/_api/activitymimeattachments" +
+                      "?$select=activitymimeattachmentid,filename,filesize,mimetype,_objectid_value" +
+                      "&$filter=" + encodeURIComponent(filter),
+                  contentType: "application/json",
+                  headers: { "Accept": "application/json" }
+              }));
+          }
+
+          $.when.apply($, calls)
+              .done(function () {
+                  const responses = calls.length === 1
+                      ? [arguments[0]]
+                      : Array.prototype.map.call(arguments, function (args) { return args[0]; });
+
+                  const rows = [];
+                  responses.forEach(function (response) {
+                      ((response && response.value) || []).forEach(function (att) {
+                          const email = emailById[normalizeGuid(att._objectid_value)] || {};
+                          rows.push({
+                              id: att.activitymimeattachmentid,
+                              source: "email",
+                              filename: att.filename,
+                              title: removeCaseAttachmentExtension(att.filename) || att.filename || "-",
+                              emailSubject: email.subject || "",
+                              owner: email.sender || "-",
+                              dateLabel: formatCaseAttachmentDate(email.createdon),
+                              sortDate: email.createdon ? new Date(email.createdon).getTime() : 0,
+                              filesize: att.filesize
+                          });
+                      });
+                  });
+                  result.resolve(rows);
+              })
+              .fail(function (xhr) {
+                  console.warn("Email attachments could not be loaded:", xhr && xhr.status);
+                  result.resolve([]);
+              });
+      })
+      .fail(function (xhr) {
+          console.warn("Emails could not be loaded:", xhr && xhr.status);
+          result.resolve([]);
+      });
+
+      return result.promise();
   }
+
+  // ---------- Source 3: Direct uploads (msdyn_entityattachment) ----------
+ function getCaseEntityAttachments(cleanCaseId) {
+     const result = $.Deferred();
+     safeAjax({
+         type: "GET",
+         url: "/_api/" + CASE_ENTITY_ATTACHMENT_API.entitySetName +
+             "?$select=msdyn_entityattachmentid,msdyn_name,msdyn_fileblob_name,statecode,createdon,_createdby_value,_msdyn_relatedentity_value" +
+             "&$filter=_msdyn_relatedentity_value eq " + cleanCaseId + " and statecode eq 0" +
+             "&$orderby=createdon desc",
+         contentType: "application/json",
+         headers: {
+             "Accept": "application/json",
+             "Prefer": 'odata.include-annotations="' + CASE_ATTACHMENT_FORMATTED + '"'
+         }
+     })
+     .done(function (response) {
+         const rows = (response.value || []).map(function (item) {
+             const fileName = item.msdyn_fileblob_name || item.msdyn_name || "attachment";
+             return {
+                 id: item.msdyn_entityattachmentid,
+                 source: "entity",
+                 filename: fileName,
+                 title: removeCaseAttachmentExtension(fileName) || fileName,
+                 owner: item["_createdby_value@" + CASE_ATTACHMENT_FORMATTED] || "-",
+                 dateLabel: item["createdon@" + CASE_ATTACHMENT_FORMATTED] || formatCaseAttachmentDate(item.createdon),
+                 sortDate: item.createdon ? new Date(item.createdon).getTime() : 0,
+                 filesize: null
+             };
+         });
+         if (rows.length === 0) {
+             result.resolve(rows);
+             return;
+         }
+         // Fill in sizes from fileattachment (falls back to "-" if not allowed)
+         getEntityAttachmentFileSizes(rows.map(function (r) { return r.id; }))
+             .done(function (sizeById) {
+                 rows.forEach(function (row) {
+                     const size = sizeById[normalizeGuid(row.id)];
+                     if (size != null) row.filesize = size;
+                 });
+                 result.resolve(rows);
+             });
+     })
+     .fail(function (xhr) {
+         console.warn("Direct uploads could not be loaded:", xhr && xhr.status, xhr && xhr.responseText);
+         result.resolve([]);
+     });
+     return result.promise();
+ }
+ // Reads filesizeinbytes from fileattachment for the given msdyn_entityattachment ids.
+ // Always resolves: returns {} if the table can't be read.
+ function getEntityAttachmentFileSizes(attachmentIds) {
+     const result = $.Deferred();
+     const sizeById = {};
+     const calls = [];
+     for (let i = 0; i < attachmentIds.length; i += CASE_EMAIL_ATTACHMENT_CHUNK) {
+         const filter = attachmentIds
+             .slice(i, i + CASE_EMAIL_ATTACHMENT_CHUNK)
+             .map(function (id) { return "_objectid_value eq " + cleanGuid(id); })
+             .join(" or ");
+         calls.push(safeAjax({
+             type: "GET",
+             url: "/_api/fileattachments" +
+                 "?$select=fileattachmentid,filesizeinbytes,_objectid_value" +
+                 "&$filter=" + encodeURIComponent(filter),
+             contentType: "application/json",
+             headers: { "Accept": "application/json" }
+         }));
+     }
+     $.when.apply($, calls)
+         .done(function () {
+             const responses = calls.length === 1
+                 ? [arguments[0]]
+                 : Array.prototype.map.call(arguments, function (args) { return args[0]; });
+             responses.forEach(function (response) {
+                 ((response && response.value) || []).forEach(function (file) {
+                     if (file._objectid_value && file.filesizeinbytes != null) {
+                         sizeById[normalizeGuid(file._objectid_value)] = Number(file.filesizeinbytes);
+                     }
+                 });
+             });
+             result.resolve(sizeById);
+         })
+         .fail(function (xhr) {
+             console.warn("File sizes could not be loaded:", xhr && xhr.status, xhr && xhr.responseText);
+             result.resolve(sizeById);
+         });
+     return result.promise();
+ }
+
+	function cleanGuid(value) {
+    return String(value || "")
+        .replace("{", "")
+        .replace("}", "")
+        .trim();
+	}
+
 
   function renderCaseAttachmentRows(records, panel) {
       const tbody = panel.find(".case-attachments-table tbody");
       const summary = panel.find(".case-attachments-summary");
 
-     if (!records || records.length === 0) {
-        summary.text("");
+      if (!records || records.length === 0) {
+          summary.text("0 files");
+          tbody.html(`<tr><td colspan="5" class="case-attachments-empty">No attachments found</td></tr>`);
+          return;
+      }
 
-        panel.find(".case-attachments-table").hide();
-        panel.find(".case-attachments-empty-message")
-           .show()
-           .text("No attachments found.");
+      const totalSize = records.reduce(function (sum, item) { return sum + Number(item.filesize || 0); }, 0);
 
-        tbody.empty();
-
-        return;
-     }
-
-     panel.find(".case-attachments-table").show();
-
-     panel.find(".case-attachments-empty-message").hide();
-
-      const totalSize = records.reduce(function (sum, item) {
-          return sum + Number(item.filesize || 0);
-      }, 0);
-
-      summary.text(
-          records.length +
-          " file" +
-          (records.length === 1 ? "" : "s") +
-          " | Total size: " +
-          formatCaseAttachmentSize(totalSize)
-      );
+      summary.text(records.length + " file" + (records.length === 1 ? "" : "s") +
+          " | Total size: " + formatCaseAttachmentSize(totalSize));
 
       let html = "";
 
       records.forEach(function (item) {
-          const title =
-              item.subject ||
-              removeCaseAttachmentExtension(item.filename) ||
-              item.filename ||
-              "-";
-
-          let owner =
-              getPortalUploadedByName(item.notetext) ||
-              item["_ownerid_value@OData.Community.Display.V1.FormattedValue"] ||
-              "-";
-
-          // Optional: hide managed identity-looking owner names
-          if (owner.indexOf("PPMI-") >= 0 || owner.indexOf("powerpagesmanagedidentity") >= 0) {
-              owner =
-                  window.portalCurrentContact && window.portalCurrentContact.name
-                      ? window.portalCurrentContact.name
-                      : "-";
+          let sourceBadge = "";
+          if (item.source === "email") {
+              sourceBadge = `<span class="case-file-source" title="${escapeAttribute(item.emailSubject ? "From email: " + item.emailSubject : "From email")}">Email</span>`;
+          } else if (item.source === "entity") {
+              sourceBadge = `<span class="case-file-source">Direct upload</span>`;
           }
-          const modifiedOn =
-              item["modifiedon@OData.Community.Display.V1.FormattedValue"] ||
-              formatCaseAttachmentDate(item.modifiedon);
 
           html += `
               <tr>
                   <td>
-                      <span class="case-file-icon">
-                          ${escapeHtml(getCaseAttachmentExtensionLabel(item.filename))}
-                      </span>
-                      <span class="case-file-title">
-                          ${escapeHtml(title)}
-                      </span>
+                      <span class="case-file-icon">${escapeHtml(getCaseAttachmentExtensionLabel(item.filename))}</span>
+                      <span class="case-file-title">${escapeHtml(item.title)}</span>
+                      ${sourceBadge}
                   </td>
-
-                  <td>${escapeHtml(owner)}</td>
-
-                  <td>${escapeHtml(modifiedOn)}</td>
-
-                  <td>${escapeHtml(formatCaseAttachmentSize(item.filesize))}</td>
-
+                  <td>${escapeHtml(item.owner)}</td>
+                  <td>${escapeHtml(item.dateLabel)}</td>
+                  <td>${item.filesize == null ? "-" : escapeHtml(formatCaseAttachmentSize(item.filesize))}</td>
                   <td>
-                      <button
-                          type="button"
-                          class="case-download-attachment-btn"
-                          title="Download"
-                          data-annotation-id="${escapeAttribute(item.annotationid)}">
+                      <button type="button" class="case-download-attachment-btn" title="Download"
+                          data-attachment-id="${escapeAttribute(item.id)}"
+                          data-source="${escapeAttribute(item.source)}"
+                          data-filename="${escapeAttribute(item.filename || "")}">
                           <span class="download-icon-svg" aria-hidden="true">
                               <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
                                   <path d="M12 3V15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
@@ -2639,67 +2700,101 @@ $(document).on("click", "#replyAllPopupModal", function (e) {
                           </span>
                       </button>
                   </td>
-              </tr>
-          `;
+              </tr>`;
       });
 
       tbody.html(html);
   }
 
 
-  // ==================== DOWNLOAD ONLY - NO EYE ICON ====================
+  // ==================== DOWNLOAD (Notes, Email attachments, Direct uploads) ====================
 
   $(document).on("click", ".case-download-attachment-btn", function (e) {
       e.preventDefault();
       e.stopPropagation();
 
-      const annotationId = $(this).attr("data-annotation-id");
+      const id = $(this).attr("data-attachment-id");
+      const source = $(this).attr("data-source") || "note";
+      const fileName = $(this).attr("data-filename") || "";
 
-      if (!annotationId) return;
-
-      downloadCaseAttachment(annotationId);
+      if (!id) return;
+      downloadCaseAttachment(id, source, fileName);
   });
 
-  function downloadCaseAttachment(annotationId) {
-      const url =
-          "/_api/" + CASE_ATTACHMENT_API.entitySetName +
-          "(" + annotationId + ")" +
-          "?$select=documentbody,filename,mimetype";
+  function triggerCaseAttachmentDownload(blob, fileName) {
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = fileName || "attachment";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 1000);
+  }
+
+  // Direct upload: file column -> /_api/msdyn_entityattachments(<id>)/msdyn_fileblob/$value
+  function downloadCaseEntityAttachment(id, fileName) {
+      const url = "/_api/" + CASE_ENTITY_ATTACHMENT_API.entitySetName +
+          "(" + cleanGuid(id) + ")/" + CASE_ENTITY_ATTACHMENT_API.fileColumn + "/$value";
+
+      shell.getTokenDeferred()
+          .done(function (token) {
+              fetch(url, {
+                  method: "GET",
+                  credentials: "same-origin",
+                  headers: { "__RequestVerificationToken": token }
+              })
+              .then(function (response) {
+                  if (!response.ok) {
+                      return response.text().then(function (t) { throw new Error("HTTP " + response.status + " " + t); });
+                  }
+                  return response.blob();
+              })
+              .then(function (blob) {
+                  if (!blob || blob.size === 0) {
+                      alert("{{ snippets['CAT_Error_FileNotFound'] }}");
+                      return;
+                  }
+                  triggerCaseAttachmentDownload(blob, fileName);
+              })
+              .catch(function (error) {
+                  console.error("Direct-upload download failed:", error);
+                  alert("{{ snippets['CAT_Error_UnableDownload'] }}");
+              });
+          })
+          .fail(function () {
+              alert("{{ snippets['CAT_Error_UnableDownload'] }}");
+          });
+  }
+
+  function downloadCaseAttachment(id, source, fileName) {
+      if (source === "entity") {
+          downloadCaseEntityAttachment(id, fileName);
+          return;
+      }
+
+      const isEmail = source === "email";
+      const url = isEmail
+          ? "/_api/activitymimeattachments(" + cleanGuid(id) + ")?$select=body,filename,mimetype"
+          : "/_api/annotations(" + cleanGuid(id) + ")?$select=documentbody,filename,mimetype";
 
       safeAjax({
           type: "GET",
           url: url,
           contentType: "application/json",
-          headers: {
-              "Accept": "application/json"
-          },
+          headers: { "Accept": "application/json" },
           success: function (record) {
-              if (!record || !record.documentbody) {
-                //   alert("File content was not found.");
-                alert("{{ snippets['CAT_Error_FileNotFound'] }}");
+              const content = record && (isEmail ? record.body : record.documentbody);
+              if (!content) {
+                  alert("{{ snippets['CAT_Error_FileNotFound'] }}");
                   return;
               }
-
-              const fileName = record.filename || "attachment";
-              const mimeType = record.mimetype || "application/octet-stream";
-
-              const blob = base64ToCaseAttachmentBlob(record.documentbody, mimeType);
-              const blobUrl = URL.createObjectURL(blob);
-
-              const link = document.createElement("a");
-              link.href = blobUrl;
-              link.download = fileName;
-
-              document.body.appendChild(link);
-              link.click();
-
-              document.body.removeChild(link);
-              URL.revokeObjectURL(blobUrl);
+              const blob = base64ToCaseAttachmentBlob(content, record.mimetype || "application/octet-stream");
+              triggerCaseAttachmentDownload(blob, record.filename || fileName);
           },
           error: function (xhr) {
               console.error("Attachment download failed:", xhr);
-            //   alert("Unable to download attachment.");
-            alert("{{ snippets['CAT_Error_UnableDownload'] }}");
+              alert("{{ snippets['CAT_Error_UnableDownload'] }}");
           }
       });
   }
@@ -3087,7 +3182,7 @@ $(document).ready(function () {
 
                                 <div>
                                     <label>Description</label>
-                                    <p>${displayValue(data.description)}</p>
+                                    <div class="case-description-value">${displayValue(data.description)}</div>
                                 </div>
 
                                 <div>
@@ -3247,7 +3342,12 @@ $(document).ready(function () {
 
         </div>
 
+        <div class="reply-all-frame-wrapper">
+        <div id="replyAllPopupLoader" class="reply-all-loader">
+        <div class="reply-all-spinner"></div>
+        </div>
         <iframe id="replyAllPopupFrame"></iframe>
+        </div>
 
         <div class="button-container">
 
