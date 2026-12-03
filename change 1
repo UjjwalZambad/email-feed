@@ -1,0 +1,141 @@
+You need to make changes in three places. All of them are in the attached file.
+
+1. FetchXML: add a link to the parent case (3 places)
+Add this block inside:
+
+handupcases
+testcases11
+the {% capture ochDealerColumns %} block, which covers requestedBy, requestedByHierarchy and dealerLookup
+Place it next to the <!-- 13. Case Origin--> attribute:
+
+XML
+<!-- Language + Case Origin from Parent Case -->
+<link-entity name="incident" from="incidentid" to="parentcaseid" alias="parentcase" link-type="outer">
+  <attribute name="cat_language" alias="parentlanguage" />
+  <attribute name="caseorigincode" alias="parentcaseorigin" />
+</link-entity>
+2. Liquid table rows (all 5 {% for case in ... %} loops)
+Make the same replacements in every loop:
+
+Location	Replace	With
+data-sort-language	case.contactlanguage.label	case.parentlanguage.label
+data-search-text (language line)	case.contactlanguage.label | default: case.contactlanguage	case.parentlanguage.label | default: case.parentlanguage
+Language <td> (9th column)	{{ case.contactlanguage.label }}	{{ case.parentlanguage.label }}
+data-case-origin-value	case.caseorigincode.value | default: case.caseorigincode.Value | default: case.caseorigincode	case.parentcaseorigin.value | default: case.parentcaseorigin.Value | default: case.parentcaseorigin
+data-case-origin-label	case.caseorigincode.label | default: case.caseorigincode.Label | default: case.caseorigincode	case.parentcaseorigin.label | default: case.parentcaseorigin.Label | default: case.parentcaseorigin
+data-sort-channel	case.caseorigincode.label	case.parentcaseorigin.label
+data-search-text (origin line)	case.caseorigincode.label | default: case.caseorigincode	case.parentcaseorigin.label | default: case.parentcaseorigin
+Case Origin <td> (last column)	{{ case.caseorigincode.label }}	{{ case.parentcaseorigin.label }}
+The Excel export, sorting, search and Case Origin filter all read these data-* attributes, so they pick up the new values automatically. handupCaseOriginOptions can stay as it is because the parent case uses the same option set.
+
+3. JavaScript expanded view (desktop and mobile)
+In loadHandupData, also fetch the two fields from the parent case:
+
+js
+fetchOptionalRecord("incidents", data._parentcaseid_value, "ticketnumber,cat_language,caseorigincode")
+In the .done(...) callback, add:
+
+js
+data.parentCase = parentCase || {};
+Then in both renderRow and buildMobileCaseHtml, update the two fields:
+
+js
+// Channel
+${data.parentCase?.["caseorigincode@OData.Community.Display.V1.FormattedValue"] || "-"}
+
+// Language
+${data.parentCase?.["cat_language@OData.Community.Display.V1.FormattedValue"] || "-"}
+Before deploying:
+
+The Contact Email, Phone and Persona columns still come from the requested-from contact. Only Language changes source.
+The parent case values only show if portal users have read access to the parent case. Check that the incident table permission covers parent cases and that the Webapi/incident/fields site setting includes cat_language and caseorigincode.
+I haven't run any of this. Check a few handups against their parent case after deploying.
+Conversation turn completeUser message
+Location Replace With data-sort-language case.contactlanguage.label case.parentlanguage.label data-search-text (language line) case.contactlanguage.label | default: case.contactlanguage case.parentlanguage.label | default: case.parentlanguage Language <td> (9th column) {{ case.contactlanguage.label }} {{ case.parentlanguage.label }} data-case-origin-value case.caseorigincode.value | default: case.caseorigincode.Value | default: case.caseorigincode case.parentcaseorigin.value | default: case.parentcaseorigin.Value | default: case.parentcaseorigin data-case-origin-label case.caseorigincode.label | default: case.caseorigincode.Label | default: case.caseorigincode case.parentcaseorigin.label | default: case.parentcaseorigin.Label | default: case.parentcaseorigin data-sort-channel case.caseorigincode.label case.parentcaseorigin.label data-search-text (origin line) case.caseorigincode.label | default: case.caseorigincode case.parentcaseorigin.label | default: case.parentcaseorigin Case Origin <td> (last column) {{ case.caseorigincode.label }} {{ case.parentcaseorigin.label }}
+
+for this can you just tell me the lines where to replace
+
+Assistant response
+
+Thinking
+I can't give reliable line numbers from the attachment, but you can find each spot with Ctrl+F. The five loops are identical, so make the same three edits in each:
+
+{% for case in handupcases.results.entities %}
+{% for case in testcases11.results.entities %}
+{% for case in requestedBy.results.entities %}
+{% for case in dealerLookup.results.entities %}
+{% for case in requestedByHierarchy.results.entities %}
+Edit 1: the <tr data-id=...> line
+This is the long line directly after each {% for %}. Change only these four attributes inside it.
+
+Find:
+
+Code
+data-case-origin-value="{{ case.caseorigincode.value | default: case.caseorigincode.Value | default: case.caseorigincode | downcase | strip }}"
+Replace:
+
+Code
+data-case-origin-value="{{ case.parentcaseorigin.value | default: case.parentcaseorigin.Value | default: case.parentcaseorigin | downcase | strip }}"
+Find:
+
+Code
+data-case-origin-label="{{ case.caseorigincode.label | default: case.caseorigincode.Label | default: case.caseorigincode | strip | escape }}"
+Replace:
+
+Code
+data-case-origin-label="{{ case.parentcaseorigin.label | default: case.parentcaseorigin.Label | default: case.parentcaseorigin | strip | escape }}"
+Find:
+
+Code
+data-sort-language="{{ case.contactlanguage.label | default: '' | escape }}"
+Replace:
+
+Code
+data-sort-language="{{ case.parentlanguage.label | default: '' | escape }}"
+Find:
+
+Code
+data-sort-channel="{{ case.caseorigincode.label | default: '' | escape }}"
+Replace:
+
+Code
+data-sort-channel="{{ case.parentcaseorigin.label | default: '' | escape }}"
+Edit 2: inside data-search-text="...
+Line 9 of the block, find:
+
+Code
+    {{ case.contactlanguage.label | default: case.contactlanguage | strip_html | escape }}
+Replace:
+
+Code
+    {{ case.parentlanguage.label | default: case.parentlanguage | strip_html | escape }}
+Last line of the block, find:
+
+Code
+    {{ case.caseorigincode.label | default: case.caseorigincode | strip_html | escape }}
+Replace:
+
+Code
+    {{ case.parentcaseorigin.label | default: case.parentcaseorigin | strip_html | escape }}
+Edit 3: the <td> cells
+The Language cell is the 9th <td>, right after {{ case.cat_caseage }}.
+
+Find:
+
+Code
+<td>{{ case.contactlanguage.label }}</td>
+Replace:
+
+Code
+<td>{{ case.parentlanguage.label }}</td>
+The Case Origin cell is the last <td> before </tr>.
+
+Find:
+
+Code
+<td>{{ case.caseorigincode.label }}</td>
+Replace:
+
+Code
+<td>{{ case.parentcaseorigin.label }}</td>
+Tip: Within these five loops, every match of these exact strings needs changing. You can use Find & Replace All for each string, but only after adding the parentcase link-entity to the FetchXML.
