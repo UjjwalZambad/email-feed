@@ -1,0 +1,177 @@
+Make these changes in two files. Each step shows the code to find and what to replace it with.
+
+File 1: Handup-Email-Reply-All (Compose Email page)
+Change 1: Send the new email's ID to the parent page
+In createReplyEmail(), inside .then(function () { showNotification("Email created and sent successfully."...:
+
+Find:
+
+js
+    if (window.parent && window.parent !== window) {
+       window.parent.postMessage(
+           { type: "replyAllSent", caseId: currentCaseId },
+           window.location.origin
+       );
+   }
+Replace with:
+
+js
+    if (window.parent && window.parent !== window) {
+       window.parent.postMessage(
+           { type: "replyAllSent", caseId: currentCaseId, emailId: emailId },
+           window.location.origin
+       );
+   }
+File 2: Open Customer Handups
+Change 2: Add a helper that makes each status check a new query
+Add this directly above function loadCaseEmails(caseId){:
+
+js
+// Adds a harmless random condition so the portal can't return an older cached result
+function buildEmailCacheBuster(bustCache) {
+    if (!bustCache) return "";
+    const g = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : "00000000-0000-0000-0000-" + String(Date.now()).slice(-12).padStart(12, "0");
+    return " and activityid ne " + g;
+}
+Change 3: Desktop feed in loadCaseEmails
+Find:
+
+js
+function loadCaseEmails(caseId){
+    safeAjax({
+
+        type: "GET",
+
+        url:
+            "/_api/emails" +
+            "?$select=activityid,subject,description,createdon,statuscode,sender,torecipients,_regardingobjectid_value" +
+            "&$filter=_regardingobjectid_value eq " + caseId +
+            "&$orderby=createdon desc",
+Replace with:
+
+js
+function loadCaseEmails(caseId, bustCache){
+    safeAjax({
+
+        type: "GET",
+
+        headers: { "Cache-Control": "no-cache" },
+
+        url:
+            "/_api/emails" +
+            "?$select=activityid,subject,description,createdon,statuscode,sender,torecipients,_regardingobjectid_value" +
+            "&$filter=_regardingobjectid_value eq " + caseId + buildEmailCacheBuster(bustCache) +
+            "&$orderby=createdon desc",
+Change 4: Mobile feed in loadMobileEmailFeed
+Find:
+
+js
+function loadMobileEmailFeed(caseId, container) {
+
+    safeAjax({
+        type: "GET",
+        url:
+            "/_api/emails" +
+            "?$select=activityid,subject,description,createdon,statuscode,torecipients" +
+            "&$filter=_regardingobjectid_value eq " + caseId +
+            "&$orderby=createdon desc",
+Replace with:
+
+js
+function loadMobileEmailFeed(caseId, container, bustCache) {
+
+    safeAjax({
+        type: "GET",
+        headers: { "Cache-Control": "no-cache" },
+        url:
+            "/_api/emails" +
+            "?$select=activityid,subject,description,createdon,statuscode,torecipients" +
+            "&$filter=_regardingobjectid_value eq " + caseId + buildEmailCacheBuster(bustCache) +
+            "&$orderby=createdon desc",
+Change 5: Replace the whole replyAllSent listener
+Find the entire block that starts with:
+
+js
+window.addEventListener("message", function (e) {
+   if (e.origin !== window.location.origin) return;
+   if (!e.data || e.data.type !== "replyAllSent") return;
+and ends with }, 1500);\n});
+
+Replace it with:
+
+js
+let emailStatusPollTimer = null;
+
+// statuscode: 6 = Pending Send, 3 = Sent
+function startEmailStatusPolling(caseId, emailId, isMobile) {
+    clearInterval(emailStatusPollTimer);
+    if (!emailId) return;
+
+    let attempts = 0;
+    const maxAttempts = 12;   // 12 checks x 15 seconds = 3 minutes
+
+    emailStatusPollTimer = setInterval(function () {
+        attempts++;
+
+        const records = isMobile ? mobileEmailRecords : emailFeedRecords;
+        const rec = (records || []).find(function (r) {
+            return normalizeGuid(r.activityid) === normalizeGuid(emailId);
+        });
+
+        const feedClosed = isMobile
+            ? !$("#mobileEmailFeed_" + caseId).length
+            : !$("#emailFeedDrawer").is(":visible");
+
+        if ((rec && rec.statuscode !== 6) || attempts > maxAttempts || feedClosed) {
+            clearInterval(emailStatusPollTimer);
+            return;
+        }
+
+        if (isMobile) {
+            loadMobileEmailFeed(caseId, $("#mobileEmailFeed_" + caseId), true);
+        } else {
+            loadCaseEmails(caseId, true);
+        }
+    }, 15000);
+}
+
+window.addEventListener("message", function (e) {
+   if (e.origin !== window.location.origin) return;
+   if (!e.data || e.data.type !== "replyAllSent") return;
+   const caseId = e.data.caseId;
+   const emailId = e.data.emailId;
+   setTimeout(function () {
+       $("#replyAllMasterModal").fadeOut(200);
+       $("#replyAllMasterFrame").attr("src", "");
+
+       // Desktop
+       const emailTab = $(".case-details .case-tab[data-tab='email']").first();
+       if (emailTab.length) {
+           emailTab.trigger("click");
+           startEmailStatusPolling(caseId, emailId, false);
+           return;
+       }
+
+       // Mobile
+       const mobileFeed = $("#mobileEmailFeed_" + caseId);
+       if (mobileFeed.length) {
+           mobileFeed.data("loaded", false);
+           $(".mobile-email-feed-header[data-caseid='" + caseId + "']").trigger("click");
+           startEmailStatusPolling(caseId, emailId, true);
+       }
+   }, 1500);
+});
+Change 6: Stop polling when the feed is closed
+In both the #closeEmailFeedDrawer click handler and the #emailFeedDrawer outside-click handler, add this as the first line inside the function:
+
+js
+clearInterval(emailStatusPollTimer);
+What you'll see after the changes
+After you send an email, the Email Feed opens showing Pending Send.
+The feed re-checks the status every 15 seconds with a fresh query.
+It stops as soon as the status changes to Sent, after 3 minutes, or when the feed is closed.
+Side effect: each automatic refresh redraws the feed. It goes back to page 1 and closes any expanded email row. This only happens while the new email is still Pending Send.
+
+I haven't run these changes in your portal. If the status still takes 6–7 minutes, the Web API isn't returning older cached data. The delay would then come from the Send Email flow or the mailbox sync, not this page.
