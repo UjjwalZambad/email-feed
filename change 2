@@ -175,3 +175,68 @@ It stops as soon as the status changes to Sent, after 3 minutes, or when the fee
 Side effect: each automatic refresh redraws the feed. It goes back to page 1 and closes any expanded email row. This only happens while the new email is still Pending Send.
 
 I haven't run these changes in your portal. If the status still takes 6–7 minutes, the Web API isn't returning older cached data. The delay would then come from the Send Email flow or the mailbox sync, not this page.
+
+
+
+
+
+let emailStatusPollTimer = null;
+
+// statuscode: 6 = Pending Send, 7 = Sending, 3 = Sent
+function startEmailStatusPolling(caseId, isMobile) {
+    clearInterval(emailStatusPollTimer);
+
+    let attempts = 0;
+    const maxAttempts = 12;   // 12 checks x 15 seconds = 3 minutes
+
+    emailStatusPollTimer = setInterval(function () {
+        attempts++;
+
+        const records = isMobile ? mobileEmailRecords : emailFeedRecords;
+        const stillPending = (records || []).some(function (r) {
+            return r.statuscode === 6 || r.statuscode === 7;
+        });
+
+        const feedClosed = isMobile
+            ? !$("#mobileEmailFeed_" + caseId).length
+            : !$("#emailFeedDrawer").is(":visible");
+
+        // Stop once nothing is pending, after 3 minutes, or when the feed is closed
+        if ((attempts > 1 && !stillPending) || attempts > maxAttempts || feedClosed) {
+            clearInterval(emailStatusPollTimer);
+            return;
+        }
+
+        if (isMobile) {
+            loadMobileEmailFeed(caseId, $("#mobileEmailFeed_" + caseId), true);
+        } else {
+            loadCaseEmails(caseId, true);
+        }
+    }, 15000);
+}
+
+window.addEventListener("message", function (e) {
+   if (e.origin !== window.location.origin) return;
+   if (!e.data || e.data.type !== "replyAllSent") return;
+   const caseId = e.data.caseId;
+   setTimeout(function () {
+       $("#replyAllMasterModal").fadeOut(200);
+       $("#replyAllMasterFrame").attr("src", "");
+
+       // Desktop
+       const emailTab = $(".case-details .case-tab[data-tab='email']").first();
+       if (emailTab.length) {
+           emailTab.trigger("click");
+           startEmailStatusPolling(caseId, false);
+           return;
+       }
+
+       // Mobile
+       const mobileFeed = $("#mobileEmailFeed_" + caseId);
+       if (mobileFeed.length) {
+           mobileFeed.data("loaded", false);
+           $(".mobile-email-feed-header[data-caseid='" + caseId + "']").trigger("click");
+           startEmailStatusPolling(caseId, true);
+       }
+   }, 1500);
+});
