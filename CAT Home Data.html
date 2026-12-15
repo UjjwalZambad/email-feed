@@ -1,0 +1,3963 @@
+{% comment %} Home dashboard data (saved filters, filter options, charts). Used by Home and Dashboard Tile Counts API {% endcomment %}
+{% comment %} Internal and dealer users: filter options and charts load after the page (dashboard-tile-counts?type=homepart) {% endcomment %}
+{% assign catHomePart = request.params['catHomePart'] | default: '' | downcase | strip %}
+{% assign catAsyncUser = false %}
+{% if user.roles contains "Cat_Internal Customer Persona Role" or user.roles contains "Cat_Dealer Persona Role" %}
+  {% assign catAsyncUser = true %}
+{% endif %}
+{% assign catDataMode = false %}
+{% assign catDeferHome = false %}
+{% if catAsyncUser %}
+  {% if catHomePart != '' %}
+    {% assign catDataMode = true %}
+  {% else %}
+    {% assign catDeferHome = true %}
+  {% endif %}
+{% endif %}
+{% assign catRunAll = true %}
+{% if catDataMode or catDeferHome %}
+  {% assign catRunAll = false %}
+{% endif %}
+{% assign catRunFilters1 = catRunAll %}
+{% assign catRunFilters2 = catRunAll %}
+{% assign catRunSme = catRunAll %}
+{% assign catRunVolume = catRunAll %}
+{% assign catRunStatus = catRunAll %}
+{% assign catRunCsat = catRunAll %}
+{% assign catRunSla = catRunAll %}
+{% if catDataMode %}
+  {% case catHomePart %}
+    {% when 'filters1' %}{% assign catRunFilters1 = true %}
+    {% when 'filters2' %}{% assign catRunFilters2 = true %}
+    {% when 'sme' %}{% assign catRunSme = true %}
+    {% when 'volume' %}{% assign catRunVolume = true %}
+    {% when 'status' %}{% assign catRunStatus = true %}
+    {% when 'csat' %}{% assign catRunCsat = true %}
+    {% when 'sla' %}{% assign catRunSla = true %}
+  {% endcase %}
+{% endif %}
+
+      {% assign userRoles = user.roles %}
+
+{% comment %}
+PERF: Apply the user's saved filters on the server.
+If the URL has no filter values, read the saved filters from the Contact
+(cat_helpcentersavedfilters, the same JSON the filter panel saves) and build
+the page with them. This replaces the browser reload that applied them later.
+{% endcomment %}
+{% assign catSfKeys = 'status,dealerCode,productTech,supportType,secondarySupportType,caseOrigin,persona,createdFrom,createdTo' | split: ',' %}
+{% assign catSfUrlHasFilters = false %}
+{% for catSfKey in catSfKeys %}
+  {% assign catSfUrlValue = request.params[catSfKey] | default: '' | strip %}
+  {% if catSfUrlValue != '' %}{% assign catSfUrlHasFilters = true %}{% endif %}
+{% endfor %}
+{% assign catSfApply = false %}
+{% comment %} not needed for chart calls, filters come in the URL {% endcomment %}
+{% if user and catSfUrlHasFilters == false and catDataMode == false %}
+  {% fetchxml catSfContact %}
+  <fetch count="1">
+    <entity name="contact">
+      <attribute name="cat_helpcentersavedfilters" />
+      <filter>
+        <condition attribute="contactid" operator="eq" value="{{ user.id }}" />
+      </filter>
+    </entity>
+  </fetch>
+  {% endfetchxml %}
+  {% assign catSfJson = '' %}
+  {% if catSfContact.results.entities.size > 0 %}
+    {% assign catSfJson = catSfContact.results.entities[0].cat_helpcentersavedfilters | default: '' | strip %}
+  {% endif %}
+  {% if catSfJson != '' %}
+    {% for catSfKey in catSfKeys %}
+      {% assign catSfValue = '' %}
+      {% assign catSfToken = '"' | append: catSfKey | append: '":' %}
+      {% if catSfJson contains catSfToken %}
+        {% assign catSfRest = catSfJson | split: catSfToken | last | strip %}
+        {% assign catSfProbe = '^^' | append: catSfRest %}
+        {% if catSfProbe contains '^^[' %}
+          {% comment %} Array value, e.g. ["1","2"] -> 1,2 {% endcomment %}
+          {% assign catSfValue = catSfRest | split: ']' | first | remove: '[' | remove: '"' | strip %}
+        {% elsif catSfProbe contains '^^""' %}
+          {% comment %} Empty text value "" -> nothing {% endcomment %}
+        {% elsif catSfProbe contains '^^"' %}
+          {% comment %} Text value, e.g. "2026-11-01T00:00:00.000Z" (split drops empty parts, so remove the opening quote first) {% endcomment %}
+          {% assign catSfValue = catSfRest | remove_first: '"' | split: '"' | first | default: '' | strip %}
+        {% endif %}
+      {% endif %}
+      {% if catSfValue != '' %}{% assign catSfApply = true %}{% endif %}
+      {% case catSfKey %}
+        {% when 'status' %}{% assign catSfStatus = catSfValue %}
+        {% when 'dealerCode' %}{% assign catSfDealerCode = catSfValue %}
+        {% when 'productTech' %}{% assign catSfProductTech = catSfValue %}
+        {% when 'supportType' %}{% assign catSfSupportType = catSfValue %}
+        {% when 'secondarySupportType' %}{% assign catSfSecondarySupportType = catSfValue %}
+        {% when 'caseOrigin' %}{% assign catSfCaseOrigin = catSfValue %}
+        {% when 'persona' %}{% assign catSfPersona = catSfValue %}
+        {% when 'createdFrom' %}{% assign catSfCreatedFrom = catSfValue %}
+        {% when 'createdTo' %}{% assign catSfCreatedTo = catSfValue %}
+      {% endcase %}
+    {% endfor %}
+  {% endif %}
+{% endif %}
+
+        {% assign selectedCreatedFrom = request.params['createdFrom'] | default: '' %}
+        {% assign selectedCreatedTo = request.params['createdTo'] | default: '' %}
+
+        {% assign selectedStatusCsv = request.params['status'] | default: '' %}
+        {% assign selectedStatusValues = selectedStatusCsv | split: ',' %}
+
+        {% assign selectedDealerCodeCsv = request.params['dealerCode'] | default: '' %}
+        {% assign selectedDealerCodeValues = selectedDealerCodeCsv | split: ',' %}
+
+        {% assign selectedProductCsv = request.params['productTech'] | default: '' %}
+        {% assign selectedProductValues = selectedProductCsv | split: ',' %}
+        {% assign selectedSupportTypeCsv = request.params['supportType'] | default: '' %}
+{% assign selectedSupportTypeValues = selectedSupportTypeCsv | split: ',' %}
+
+{% assign selectedSecondarySupportTypeCsv = request.params['secondarySupportType'] | default: '' %}
+{% assign selectedSecondarySupportTypeValues = selectedSecondarySupportTypeCsv | split: ',' %}
+
+{% assign selectedCaseOriginCsv = request.params['caseOrigin'] | default: '' %}
+{% assign selectedCaseOriginValues = selectedCaseOriginCsv | split: ',' %}
+
+{% assign selectedPersonaCsv = request.params['persona'] | default: '' %}
+{% assign selectedPersonaValues = selectedPersonaCsv | split: ',' %}
+
+{% if catSfApply %}
+  {% comment %} PERF: saved filters from the Contact (URL had none) {% endcomment %}
+  {% assign selectedCreatedFrom = catSfCreatedFrom | default: '' %}
+  {% assign selectedCreatedTo = catSfCreatedTo | default: '' %}
+  {% assign selectedStatusCsv = catSfStatus | default: '' %}
+  {% assign selectedStatusValues = selectedStatusCsv | split: ',' %}
+  {% assign selectedDealerCodeCsv = catSfDealerCode | default: '' %}
+  {% assign selectedDealerCodeValues = selectedDealerCodeCsv | split: ',' %}
+  {% assign selectedProductCsv = catSfProductTech | default: '' %}
+  {% assign selectedProductValues = selectedProductCsv | split: ',' %}
+  {% assign selectedSupportTypeCsv = catSfSupportType | default: '' %}
+  {% assign selectedSupportTypeValues = selectedSupportTypeCsv | split: ',' %}
+  {% assign selectedSecondarySupportTypeCsv = catSfSecondarySupportType | default: '' %}
+  {% assign selectedSecondarySupportTypeValues = selectedSecondarySupportTypeCsv | split: ',' %}
+  {% assign selectedCaseOriginCsv = catSfCaseOrigin | default: '' %}
+  {% assign selectedCaseOriginValues = selectedCaseOriginCsv | split: ',' %}
+  {% assign selectedPersonaCsv = catSfPersona | default: '' %}
+  {% assign selectedPersonaValues = selectedPersonaCsv | split: ',' %}
+
+  {% unless catDataMode %}
+  <div id="catSavedFilterState" style="display:none;"
+       data-status="{{ selectedStatusCsv | escape }}"
+       data-dealer-code="{{ selectedDealerCodeCsv | escape }}"
+       data-product-tech="{{ selectedProductCsv | escape }}"
+       data-support-type="{{ selectedSupportTypeCsv | escape }}"
+       data-secondary-support-type="{{ selectedSecondarySupportTypeCsv | escape }}"
+       data-case-origin="{{ selectedCaseOriginCsv | escape }}"
+       data-persona="{{ selectedPersonaCsv | escape }}"
+       data-created-from="{{ selectedCreatedFrom | escape }}"
+       data-created-to="{{ selectedCreatedTo | escape }}"></div>
+  <script>
+  (function () {
+      // PERF: the page was built with the saved filters; show them in the URL
+      // without reloading, so the filter panel, tile links and chart loads use them.
+      var el = document.getElementById("catSavedFilterState");
+      if (!el || !window.history || !window.history.replaceState) { return; }
+      var params = new URLSearchParams(window.location.search);
+      [
+          ["status", "status"],
+          ["dealerCode", "dealerCode"],
+          ["productTech", "productTech"],
+          ["supportType", "supportType"],
+          ["secondarySupportType", "secondarySupportType"],
+          ["caseOrigin", "caseOrigin"],
+          ["persona", "persona"],
+          ["createdFrom", "createdFrom"],
+          ["createdTo", "createdTo"]
+      ].forEach(function (pair) {
+          var value = el.dataset[pair[1]] || "";
+          if (value) { params.set(pair[0], value); }
+      });
+      window.history.replaceState(window.history.state, "",
+          window.location.pathname + "?" + params.toString() + window.location.hash);
+  })();
+  </script>
+  {% endunless %}
+{% endif %}
+
+<!-- To fetch filter options  (Do not apply filter) -->
+{% if catRunFilters1 %}
+{% fetchxml dashboardStatusOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="incident">
+    <attribute name="cat_helpcenterstatus"></attribute>
+
+    <filter type="and">
+      <condition attribute="cat_helpcenterstatus" operator="not-null"></condition>
+    </filter>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+{% if catRunFilters1 %}
+{% fetchxml dashboardDealerCodeOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="incident">
+    <attribute name="cat_dealercode" />
+    <filter type="and">
+      <condition attribute="cat_dealercode" operator="not-null" />
+    </filter>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+<!-- =====================================================
+     Product Persona Mapping for Product Tech Filter
+     Purpose:
+     Map logged-in user's Power Pages role to Product table Persona value.
+     Product Persona values:
+     Customer = 100000000
+     Dealer   = 100000001
+     Guest    = 100000002
+     Internal = 100000003
+     ===================================================== -->
+
+{% assign productPersonaValue = "" %}
+{% assign savedTilePrefsRaw = user.cat_cathelpcenterdashboardselectedwidgets | default: '' %}
+
+{% if user.roles contains "Cat_Customer Persona Role" %}
+  {% assign productPersonaValue = "100000000" %}
+  {% assign isCustomer = true %}
+{% elsif user.roles contains "Cat_Dealer Persona Role" %}
+  {% assign productPersonaValue = "100000001" %}
+   {% assign isDealer = true %}
+{% elsif user.roles contains "Cat_Internal Customer Persona Role" %}
+  {% assign productPersonaValue = "100000003" %}
+{% endif %}
+
+{% if catRunFilters1 %}
+{% fetchxml dashboardProductOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="product">
+    <attribute name="productid"></attribute>
+    <attribute name="name"></attribute>
+
+    <filter type="and">
+  <condition attribute="producttypecode" operator="eq" value="1"></condition>
+  <condition attribute="statecode" operator="eq" value="0"></condition>
+  <condition attribute="cat_persona" operator="contain-values">
+    <value>{{ productPersonaValue }}</value>
+  </condition>
+</filter>
+
+    <order attribute="name" descending="false"></order>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+{% if catRunFilters2 %}
+{% fetchxml dashboardSupportTypeOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="incident">
+    <attribute name="cat_supporttype_id" />
+
+    <filter type="and">
+      <condition
+        attribute="cat_supporttype_id"
+        operator="not-null" />
+    </filter>
+
+    <link-entity
+      name="product"
+      from="productid"
+      to="cat_supporttype_id"
+      alias="supporttypeoption"
+      link-type="inner">
+      <attribute
+        name="name"
+        alias="supporttypelabel" />
+    </link-entity>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+{% if catRunFilters2 %}
+{% fetchxml dashboardSecondarySupportTypeOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="incident">
+    <attribute name="cat_secondarysupporttype_id" />
+
+    <filter type="and">
+      <condition
+        attribute="cat_secondarysupporttype_id"
+        operator="not-null" />
+    </filter>
+
+    <link-entity
+      name="product"
+      from="productid"
+      to="cat_secondarysupporttype_id"
+      alias="secondarysupporttypeoption"
+      link-type="inner">
+      <attribute
+        name="name"
+        alias="secondarysupporttypelabel" />
+    </link-entity>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+{% if catRunFilters1 %}
+{% fetchxml dashboardCaseOriginOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="incident">
+    <attribute name="caseorigincode" />
+
+    <filter type="and">
+      <condition
+        attribute="caseorigincode"
+        operator="not-null" />
+    </filter>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+{% if catRunFilters2 %}
+{% fetchxml dashboardPersonaOptions %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="incident">
+    <attribute name="statuscode" />
+
+    <filter type="and">
+      <condition
+        attribute="cat_requestedfrom"
+        operator="not-null" />
+    </filter>
+
+    <link-entity
+      name="contact"
+      from="contactid"
+      to="cat_requestedfrom"
+      alias="dashboardpersonacontact"
+      link-type="inner">
+      <attribute
+        name="cat_persona"
+        alias="dashboardpersona" />
+
+      <filter type="and">
+        <condition
+          attribute="cat_persona"
+          operator="not-null" />
+      </filter>
+    </link-entity>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+
+<div id="dashboardFilterOptionSource" style="display:none;">
+
+  {% for item in dashboardStatusOptions.results.entities %}
+    {% assign statusValue = item.cat_helpcenterstatus.value | default: item.cat_helpcenterstatus %}
+    {% assign statusLabel = item.cat_helpcenterstatus.label | default: item.cat_helpcenterstatus %}
+
+    {% if statusValue %}
+      <span
+        class="dashboard-status-option"
+        data-value="{{ statusValue | escape }}"
+        data-label="{{ statusLabel | escape }}">
+      </span>
+    {% endif %}
+  {% endfor %}
+
+    {% for item in dashboardDealerCodeOptions.results.entities %}
+    {% assign dealerCodeValue = item.cat_dealercode %}
+    {% if dealerCodeValue %}
+        <span
+        class="dashboard-dealercode-option"
+        data-value="{{ dealerCodeValue | escape }}"
+        data-label="{{ dealerCodeValue | escape }}">
+        </span>
+    {% endif %}
+    {% endfor %}
+
+  {% for product in dashboardProductOptions.results.entities %}
+    {% if product.productid %}
+      <span
+        class="dashboard-product-option"
+        data-value="{{ product.productid | escape }}"
+        data-label="{{ product.name | default: product.productid | escape }}">
+      </span>
+    {% endif %}
+  {% endfor %}
+
+  {% for option in dashboardSupportTypeOptions.results.entities %}
+  <span
+    class="dashboard-supporttype-option"
+    data-value="{{ option.cat_supporttype_id.id | default: option.cat_supporttype_id | downcase | strip | escape }}"
+    data-label="{{ option.supporttypelabel | default: option.cat_supporttype_id.name | strip | escape }}">
+  </span>
+{% endfor %}
+
+{% for option in dashboardSecondarySupportTypeOptions.results.entities %}
+  <span
+    class="dashboard-secondarysupporttype-option"
+    data-value="{{ option.cat_secondarysupporttype_id.id | default: option.cat_secondarysupporttype_id | downcase | strip | escape }}"
+    data-label="{{ option.secondarysupporttypelabel | default: option.cat_secondarysupporttype_id.name | strip | escape }}">
+  </span>
+{% endfor %}
+
+{% for option in dashboardCaseOriginOptions.results.entities %}
+  <span
+    class="dashboard-caseorigin-option"
+    data-value="{{ option.caseorigincode.value | default: option.caseorigincode.Value | default: option.caseorigincode | downcase | strip | escape }}"
+    data-label="{{ option.caseorigincode.label | default: option.caseorigincode.Label | default: option.caseorigincode | strip | escape }}">
+  </span>
+{% endfor %}
+
+{% for option in dashboardPersonaOptions.results.entities %}
+  <span
+    class="dashboard-persona-option"
+    data-value="{{ option.dashboardpersona.value | default: option.dashboardpersona.Value | default: option.dashboardpersona | downcase | strip | escape }}"
+    data-label="{{ option.dashboardpersona.label | default: option.dashboardpersona.Label | strip | escape }}">
+  </span>
+{% endfor %}
+
+</div>
+
+
+<!-- To fetch filter options ends -->
+
+{% comment %}
+=====================================================================
+OPTIMIZED: CHART DATA SECTION
+Same FetchXML as before (moved here, unchanged). Each chart reads its rows
+from its hidden #catChartData-<chart> list (same records, same order as the
+old inline JavaScript). For Internal users these queries run in separate,
+one-by-one background requests after the dashboard is shown.
+=====================================================================
+{% endcomment %}
+{% if catRunSme %}
+<!--INTERNAL (same as SME page testcases11) --> 
+{% if user.roles contains "Cat_Internal Customer Persona Role" %}
+{% fetchxml SMETile %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        
+        <link-entity
+            name="product"
+            from="productid"
+            to="productid"
+            alias="product"
+            link-type="outer">
+
+            <attribute
+                name="name"
+                alias="producttechnology"/>
+        </link-entity>
+
+        <filter type="and">
+            <condition
+                attribute="parentcaseid"
+                operator="null"/>
+
+            <condition
+                attribute="cat_elevationtype"
+                operator="null"/>
+
+            <condition
+                attribute="statecode"
+                operator="eq"
+                value="0"/>
+
+            <condition
+                attribute="createdon"
+                operator="last-x-days"
+                value="60"/>
+
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="ne"
+                value="100000006"/>
+
+            {% if selectedCreatedFrom != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-after"
+                value="{{ selectedCreatedFrom | escape }}"/>
+            {% endif %}
+
+            {% if selectedCreatedTo != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-before"
+                value="{{ selectedCreatedTo | escape }}"/>
+            {% endif %}
+
+            {% if selectedStatusCsv != '' %}
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="in">
+
+                {% for statusValue in selectedStatusValues %}
+                    {% assign cleanStatusValue = statusValue | strip %}
+
+                    {% if cleanStatusValue != '' %}
+                    <value>
+                        {{ cleanStatusValue | escape }}
+                    </value>
+                    {% endif %}
+                {% endfor %}
+            </condition>
+            {% endif %}
+
+            {% if selectedDealerCodeCsv != '' %}
+            <condition
+                attribute="cat_dealercode"
+                operator="in">
+
+                {% for dealerCode in selectedDealerCodeValues %}
+                    {% assign cleanDealerCode = dealerCode | strip %}
+
+                    {% if cleanDealerCode != '' %}
+                    <value>
+                        {{ cleanDealerCode | escape }}
+                    </value>
+                    {% endif %}
+                {% endfor %}
+            </condition>
+            {% endif %}
+
+            {% if selectedProductCsv != '' %}
+            <condition
+                attribute="productid"
+                operator="in">
+
+                {% for productValue in selectedProductValues %}
+                    {% assign cleanProductValue = productValue | strip %}
+
+                    {% if cleanProductValue != '' %}
+                    <value>
+                        {{ cleanProductValue | escape }}
+                    </value>
+                    {% endif %}
+                {% endfor %}
+            </condition>
+            {% endif %}
+
+            {% if selectedSupportTypeCsv != '' %}
+            <condition
+                attribute="cat_supporttype_id"
+                operator="in">
+
+                {% for supportTypeValue in selectedSupportTypeValues %}
+                    {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+                    {% if cleanSupportTypeValue != '' %}
+                    <value>
+                        {{ cleanSupportTypeValue | escape }}
+                    </value>
+                    {% endif %}
+                {% endfor %}
+            </condition>
+            {% endif %}
+
+            {% if selectedSecondarySupportTypeCsv != '' %}
+            <condition
+                attribute="cat_secondarysupporttype_id"
+                operator="in">
+
+                {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+                    {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+                    {% if cleanSecondarySupportTypeValue != '' %}
+                    <value>
+                        {{ cleanSecondarySupportTypeValue | escape }}
+                    </value>
+                    {% endif %}
+                {% endfor %}
+            </condition>
+            {% endif %}
+
+            {% if selectedCaseOriginCsv != '' %}
+            <condition
+                attribute="caseorigincode"
+                operator="in">
+
+                {% for caseOriginValue in selectedCaseOriginValues %}
+                    {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+                    {% if cleanCaseOriginValue != '' %}
+                    <value>
+                        {{ cleanCaseOriginValue | escape }}
+                    </value>
+                    {% endif %}
+                {% endfor %}
+            </condition>
+            {% endif %}
+        </filter>
+
+        {% if selectedPersonaCsv != '' %}
+        <link-entity
+            name="contact"
+            from="contactid"
+            to="cat_requestedfrom"
+            alias="smepersonafilter"
+            link-type="inner">
+
+            <filter type="and">
+                <condition
+                    attribute="cat_persona"
+                    operator="in">
+
+                    {% for personaValue in selectedPersonaValues %}
+                        {% assign cleanPersonaValue = personaValue | strip %}
+
+                        {% if cleanPersonaValue != '' %}
+                        <value>
+                            {{ cleanPersonaValue | escape }}
+                        </value>
+                        {% endif %}
+                    {% endfor %}
+                </condition>
+            </filter>
+        </link-entity>
+        {% endif %}
+    </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+<!--DEALER (same fetches as SME page) --> 
+{% if user.roles contains "Cat_Dealer Persona Role" %}
+
+{% fetchxml smeDlrPending %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <link-entity name="product" from="productid" to="productid" alias="product" link-type="outer">
+            <attribute name="name" alias="producttechnology"/>
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="0"/>
+            <filter type="or">
+                <condition attribute="statuscode" operator="eq" value="100000018"/>
+                <condition attribute="statuscode" operator="eq" value="4"/>
+            </filter>
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" alias="reqForAccount" link-type="outer">
+            <filter type="or">
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        <link-entity name="contact" from="contactid" to="customerid" alias="reqForContact" link-type="outer">
+            <link-entity name="account" from="accountid" to="parentcustomerid" alias="reqForContactAccount" link-type="outer">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+        <filter type="or">
+            <condition entityname="reqForAccount" attribute="accountid" operator="not-null"/>
+            <condition entityname="reqForContactAccount" attribute="accountid" operator="not-null"/>
+        </filter>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml smeDlrReqForAccount %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <link-entity name="product" from="productid" to="productid" alias="product" link-type="outer">
+            <attribute name="name" alias="producttechnology"/>
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="0"/>
+            <condition attribute="createdon" operator="last-x-days" value="60"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml smeDlrReqForContact %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <link-entity name="product" from="productid" to="productid" alias="product" link-type="outer">
+            <attribute name="name" alias="producttechnology"/>
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="0"/>
+            <condition attribute="createdon" operator="last-x-days" value="60"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml smeDlrRequestedBy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <link-entity name="product" from="productid" to="productid" alias="product" link-type="outer">
+            <attribute name="name" alias="producttechnology"/>
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="0"/>
+            <condition attribute="createdon" operator="last-x-days" value="60"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="cat_requestedfrom" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml smeDlrDealerLookup %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <link-entity name="product" from="productid" to="productid" alias="product" link-type="outer">
+            <attribute name="name" alias="producttechnology"/>
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="0"/>
+            <condition attribute="createdon" operator="last-x-days" value="60"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="cat_dealername" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+        </filter>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml smeDlrReqByHierarchy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <link-entity name="product" from="productid" to="productid" alias="product" link-type="outer">
+            <attribute name="name" alias="producttechnology"/>
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="0"/>
+            <condition attribute="createdon" operator="last-x-days" value="60"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="cat_requestedfrom" alias="reqby">
+            <link-entity name="account" from="accountid" to="accountid" alias="reqAccount">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% endif %}
+{% endif %}
+<div id="catChartData-sme" style="display:none;" aria-hidden="true">
+{%- if catRunSme -%}
+{%- if user.roles contains "Cat_Internal Customer Persona Role" -%}{%- for item in SMETile.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}{%- endif -%}
+{%- if user.roles contains "Cat_Dealer Persona Role" -%}
+{%- for item in smeDlrPending.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}
+{%- for item in smeDlrReqForAccount.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}
+{%- for item in smeDlrReqForContact.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}
+{%- for item in smeDlrRequestedBy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}
+{%- for item in smeDlrDealerLookup.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}
+{%- for item in smeDlrReqByHierarchy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.producttechnology | default: 'Unknown Product' | escape }}"></i>{%- endfor -%}
+{%- endif -%}
+{%- endif -%}
+</div>
+
+{% if catRunVolume %}
+             {% if user.roles contains "Cat_Internal Customer Persona Role" %}
+{% capture volTileFetch %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        
+        <filter type="and">
+
+            <!-- Active or Resolved -->
+            <condition
+                attribute="statecode"
+                operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+
+            <!-- Exclude Not In Portal -->
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="ne"
+                value="100000006" />
+
+            <!-- Rolling 12-month tile scope -->
+            <condition
+                attribute="createdon"
+                operator="last-x-months"
+                value="12" />
+
+            <condition
+                attribute="parentcaseid"
+                operator="null" />
+
+            <condition
+                attribute="cat_elevationtype"
+                operator="null" />
+
+            <!-- Date Opened: From -->
+            {% if selectedCreatedFrom != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-after"
+                value="{{ selectedCreatedFrom | escape }}" />
+            {% endif %}
+
+            <!-- Date Opened: To -->
+            {% if selectedCreatedTo != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-before"
+                value="{{ selectedCreatedTo | escape }}" />
+            {% endif %}
+
+            <!-- Status -->
+            {% if selectedStatusCsv != '' %}
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="in">
+
+                {% for statusValue in selectedStatusValues %}
+                    {% assign cleanStatusValue = statusValue | strip %}
+
+                    {% if cleanStatusValue != '' %}
+                    <value>{{ cleanStatusValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Dealer Code -->
+            {% if selectedDealerCodeCsv != '' %}
+            <condition
+                attribute="cat_dealercode"
+                operator="in">
+
+                {% for dealerCodeValue in selectedDealerCodeValues %}
+                    {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+                    {% if cleanDealerCodeValue != '' %}
+                    <value>{{ cleanDealerCodeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Product Technology -->
+            {% if selectedProductCsv != '' %}
+            <condition
+                attribute="productid"
+                operator="in">
+
+                {% for productValue in selectedProductValues %}
+                    {% assign cleanProductValue = productValue | strip %}
+
+                    {% if cleanProductValue != '' %}
+                    <value>{{ cleanProductValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Support Type -->
+            {% if selectedSupportTypeCsv != '' %}
+            <condition
+                attribute="cat_supporttype_id"
+                operator="in">
+
+                {% for supportTypeValue in selectedSupportTypeValues %}
+                    {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+                    {% if cleanSupportTypeValue != '' %}
+                    <value>{{ cleanSupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Secondary Support Type -->
+            {% if selectedSecondarySupportTypeCsv != '' %}
+            <condition
+                attribute="cat_secondarysupporttype_id"
+                operator="in">
+
+                {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+                    {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+                    {% if cleanSecondarySupportTypeValue != '' %}
+                    <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Case Origin -->
+            {% if selectedCaseOriginCsv != '' %}
+            <condition
+                attribute="caseorigincode"
+                operator="in">
+
+                {% for caseOriginValue in selectedCaseOriginValues %}
+                    {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+                    {% if cleanCaseOriginValue != '' %}
+                    <value>{{ cleanCaseOriginValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+        </filter>
+
+        <!-- Requested From Persona -->
+        {% if selectedPersonaCsv != '' %}
+        <link-entity
+            name="contact"
+            from="contactid"
+            to="cat_requestedfrom"
+            alias="volumepersonafilter"
+            link-type="inner">
+
+            <filter type="or">
+
+                {% for personaValue in selectedPersonaValues %}
+                    {% assign cleanPersonaValue = personaValue | strip %}
+
+                    {% if cleanPersonaValue != '' %}
+                    <condition
+                        attribute="cat_persona"
+                        operator="eq"
+                        value="{{ cleanPersonaValue | escape }}" />
+                    {% endif %}
+                {% endfor %}
+
+            </filter>
+
+        </link-entity>
+        {% endif %}
+
+    </entity>
+</fetch>
+{% endcapture %}
+{% comment %} INTERNAL ONLY: the 12-month list above had ~1.2 lakh cases and timed out.
+  The chart only needs a count per month, so count each month on the server (max 50,000 per count query). {% endcomment %}
+{% assign volCountBody = volTileFetch | replace_first: '<fetch version="1.0" mapping="logical" distinct="true">', '<fetch aggregate="true">' | replace_first: '<attribute name="incidentid" />', '<attribute name="incidentid" aggregate="count" alias="c" />' | replace_first: '<attribute name="createdon" />', '' | replace_first: '<filter type="and">', '<filter type="and">CATMONTHRANGE' %}
+{% assign volM0 = now | date_add_months: -0 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM0 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt0 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM1 = now | date_add_months: -1 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM1 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM0 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt1 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM2 = now | date_add_months: -2 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM2 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM1 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt2 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM3 = now | date_add_months: -3 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM3 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM2 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt3 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM4 = now | date_add_months: -4 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM4 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM3 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt4 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM5 = now | date_add_months: -5 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM5 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM4 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt5 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM6 = now | date_add_months: -6 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM6 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM5 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt6 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM7 = now | date_add_months: -7 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM7 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM6 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt7 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM8 = now | date_add_months: -8 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM8 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM7 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt8 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM9 = now | date_add_months: -9 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM9 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM8 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt9 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM10 = now | date_add_months: -10 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM10 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM9 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt10 %}{{ volQuery }}{% endfetchxml %}
+{% assign volM11 = now | date_add_months: -11 | date: 'yyyy-MM' %}{% capture volRange %}<condition attribute="createdon" operator="ge" value="{{ volM11 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ volM10 }}-01T00:00:00Z" />{% endcapture %}{% assign volQuery = volCountBody | replace: 'CATMONTHRANGE', volRange %}{% fetchxml volCnt11 %}{{ volQuery }}{% endfetchxml %}
+
+{% endif %}
+
+{% if user.roles contains "Cat_Dealer Persona Role" %}
+
+{% fetchxml volDlrPending %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" alias="reqForAccount" link-type="outer">
+            <filter type="or">
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        <link-entity name="contact" from="contactid" to="customerid" alias="reqForContact" link-type="outer">
+            <link-entity name="account" from="accountid" to="parentcustomerid" alias="reqForContactAccount" link-type="outer">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+        <filter type="or">
+            <condition entityname="reqForAccount" attribute="accountid" operator="not-null"/>
+            <condition entityname="reqForContactAccount" attribute="accountid" operator="not-null"/>
+        </filter>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml volDlrReqForAccount %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml volDlrReqForContact %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml volDlrRequestedBy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="cat_requestedfrom" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml volDlrDealerLookup %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="cat_dealername" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+        </filter>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml volDlrReqByHierarchy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="statecode" operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="cat_requestedfrom" alias="reqby">
+            <link-entity name="account" from="accountid" to="accountid" alias="reqAccount">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% endif %}      
+{% endif %}
+<div id="catChartData-volume" style="display:none;" aria-hidden="true">
+{%- if catRunVolume -%}
+{%- if user.roles contains "Cat_Internal Customer Persona Role" -%}<i data-m="{{ volM0 }}" data-c="{{ volCnt0.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM1 }}" data-c="{{ volCnt1.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM2 }}" data-c="{{ volCnt2.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM3 }}" data-c="{{ volCnt3.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM4 }}" data-c="{{ volCnt4.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM5 }}" data-c="{{ volCnt5.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM6 }}" data-c="{{ volCnt6.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM7 }}" data-c="{{ volCnt7.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM8 }}" data-c="{{ volCnt8.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM9 }}" data-c="{{ volCnt9.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM10 }}" data-c="{{ volCnt10.results.entities[0].c | default: 0 }}"></i><i data-m="{{ volM11 }}" data-c="{{ volCnt11.results.entities[0].c | default: 0 }}"></i>{%- endif -%}
+{%- if user.roles contains "Cat_Dealer Persona Role" -%}
+{%- for item in volDlrPending.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.createdon }}"></i>{%- endfor -%}
+{%- for item in volDlrReqForAccount.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.createdon }}"></i>{%- endfor -%}
+{%- for item in volDlrReqForContact.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.createdon }}"></i>{%- endfor -%}
+{%- for item in volDlrRequestedBy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.createdon }}"></i>{%- endfor -%}
+{%- for item in volDlrDealerLookup.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.createdon }}"></i>{%- endfor -%}
+{%- for item in volDlrReqByHierarchy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.createdon }}"></i>{%- endfor -%}
+{%- endif -%}
+{%- endif -%}
+</div>
+
+{% if catRunStatus %}
+                        <!-- INTERNAL (same as CasesByStatus page testcases11)-->
+{% if user.roles contains "Cat_Internal Customer Persona Role" %}
+{% fetchxml CasesByStatusTile %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+
+        <attribute name="incidentid" />
+        <attribute name="statuscode" />
+        
+        <filter type="and">
+
+            <!-- Active or Resolved -->
+            <condition
+                attribute="statecode"
+                operator="in">
+                <value>0</value>
+                <value>1</value>
+            </condition>
+
+            <!-- Exclude Not In Portal -->
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="ne"
+                value="100000006" />
+
+            <!-- Cases opened within the last 30 days -->
+            <condition
+                attribute="createdon"
+                operator="last-x-days"
+                value="30" />
+
+            <condition
+                attribute="parentcaseid"
+                operator="null" />
+
+            <condition
+                attribute="cat_elevationtype"
+                operator="null" />
+
+            <!-- Date Opened From -->
+            {% if selectedCreatedFrom != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-after"
+                value="{{ selectedCreatedFrom | escape }}" />
+            {% endif %}
+
+            <!-- Date Opened To -->
+            {% if selectedCreatedTo != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-before"
+                value="{{ selectedCreatedTo | escape }}" />
+            {% endif %}
+
+            <!-- Help Center Status -->
+            {% if selectedStatusCsv != '' %}
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="in">
+
+                {% for statusValue in selectedStatusValues %}
+                    {% assign cleanStatusValue = statusValue | strip %}
+
+                    {% if cleanStatusValue != '' %}
+                    <value>{{ cleanStatusValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Dealer Code -->
+            {% if selectedDealerCodeCsv != '' %}
+            <condition
+                attribute="cat_dealercode"
+                operator="in">
+
+                {% for dealerCodeValue in selectedDealerCodeValues %}
+                    {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+                    {% if cleanDealerCodeValue != '' %}
+                    <value>{{ cleanDealerCodeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Product Technology -->
+            {% if selectedProductCsv != '' %}
+            <condition
+                attribute="productid"
+                operator="in">
+
+                {% for productValue in selectedProductValues %}
+                    {% assign cleanProductValue = productValue | strip %}
+
+                    {% if cleanProductValue != '' %}
+                    <value>{{ cleanProductValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Support Type -->
+            {% if selectedSupportTypeCsv != '' %}
+            <condition
+                attribute="cat_supporttype_id"
+                operator="in">
+
+                {% for supportTypeValue in selectedSupportTypeValues %}
+                    {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+                    {% if cleanSupportTypeValue != '' %}
+                    <value>{{ cleanSupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Secondary Support Type -->
+            {% if selectedSecondarySupportTypeCsv != '' %}
+            <condition
+                attribute="cat_secondarysupporttype_id"
+                operator="in">
+
+                {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+                    {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+                    {% if cleanSecondarySupportTypeValue != '' %}
+                    <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Case Origin -->
+            {% if selectedCaseOriginCsv != '' %}
+            <condition
+                attribute="caseorigincode"
+                operator="in">
+
+                {% for caseOriginValue in selectedCaseOriginValues %}
+                    {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+                    {% if cleanCaseOriginValue != '' %}
+                    <value>{{ cleanCaseOriginValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+        </filter>
+
+        <!-- Requested From Persona -->
+        {% if selectedPersonaCsv != '' %}
+        <link-entity
+            name="contact"
+            from="contactid"
+            to="cat_requestedfrom"
+            alias="statuspersonafilter"
+            link-type="inner">
+
+            <filter type="or">
+
+                {% for personaValue in selectedPersonaValues %}
+                    {% assign cleanPersonaValue = personaValue | strip %}
+
+                    {% if cleanPersonaValue != '' %}
+                    <condition
+                        attribute="cat_persona"
+                        operator="eq"
+                        value="{{ cleanPersonaValue | escape }}" />
+                    {% endif %}
+                {% endfor %}
+
+            </filter>
+
+        </link-entity>
+        {% endif %}
+
+    </entity>
+</fetch>
+{% endfetchxml %}
+{% endif %}
+
+{% comment %} ===== DEALER (same fetches as SME page) ===== {% endcomment %}
+{% if user.roles contains "Cat_Dealer Persona Role" %}
+
+{% fetchxml statusDlrPending %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <attribute name="statuscode"/>
+        <filter type="and">
+             <!--Active OR Resolved-->
+								<condition attribute="statecode" operator="in">
+									<value>0</value>
+									<value>1</value>
+								</condition>
+								<!--Exclude 'Not In Portal'-->
+								<condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+								<condition attribute="createdon" operator="last-x-days" value="30" />
+								<condition attribute="parentcaseid" operator="null"/>
+                <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" alias="reqForAccount" link-type="outer">
+            <filter type="or">
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        <link-entity name="contact" from="contactid" to="customerid" alias="reqForContact" link-type="outer">
+            <link-entity name="account" from="accountid" to="parentcustomerid" alias="reqForContactAccount" link-type="outer">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+        <filter type="or">
+            <condition entityname="reqForAccount" attribute="accountid" operator="not-null"/>
+            <condition entityname="reqForContactAccount" attribute="accountid" operator="not-null"/>
+        </filter>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml statusDlrReqForAccount %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <attribute name="statuscode"/>
+        <filter type="and">
+             <!--Active OR Resolved-->
+                                    <condition attribute="statecode" operator="in">
+                                        <value>0</value>
+                                        <value>1</value>
+                                    </condition>
+                                    <!--Exclude 'Not In Portal'-->
+                                    <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+                                    <condition attribute="createdon" operator="last-x-days" value="30" />
+                                    <condition attribute="parentcaseid" operator="null"/>
+                <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml statusDlrReqForContact %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <attribute name="statuscode"/>
+        <filter type="and">
+            <!--Active OR Resolved-->
+                                    <condition attribute="statecode" operator="in">
+                                        <value>0</value>
+                                        <value>1</value>
+                                    </condition>
+                                    <!--Exclude 'Not In Portal'-->
+                                    <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+                                    <condition attribute="createdon" operator="last-x-days" value="30" />
+                                    <condition attribute="parentcaseid" operator="null"/>
+                <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml statusDlrRequestedBy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <attribute name="statuscode"/>
+        <filter type="and">
+            <!--Active OR Resolved-->
+                                    <condition attribute="statecode" operator="in">
+                                        <value>0</value>
+                                        <value>1</value>
+                                    </condition>
+                                    <!--Exclude 'Not In Portal'-->
+                                    <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+                                    <condition attribute="createdon" operator="last-x-days" value="30" />
+                                    <condition attribute="parentcaseid" operator="null"/>
+                <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="cat_requestedfrom" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml statusDlrDealerLookup %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <attribute name="statuscode"/>
+        <filter type="and">
+             <!--Active OR Resolved-->
+                                    <condition attribute="statecode" operator="in">
+                                        <value>0</value>
+                                        <value>1</value>
+                                    </condition>
+                                    <!--Exclude 'Not In Portal'-->
+                                    <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+                                    <condition attribute="createdon" operator="last-x-days" value="30" />
+                                    <condition attribute="parentcaseid" operator="null"/>
+                <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="cat_dealername" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+        </filter>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml statusDlrReqByHierarchy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid"/>
+        <attribute name="statuscode"/>
+        <filter type="and">
+            <!--Active OR Resolved-->
+                                    <condition attribute="statecode" operator="in">
+                                        <value>0</value>
+                                        <value>1</value>
+                                    </condition>
+                                    <!--Exclude 'Not In Portal'-->
+                                    <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+                                    <condition attribute="createdon" operator="last-x-days" value="30" />
+                                    <condition attribute="parentcaseid" operator="null"/>
+                <condition attribute="cat_elevationtype" operator="null"/>
+        </filter>
+        <link-entity name="contact" from="contactid" to="cat_requestedfrom" alias="reqby">
+            <link-entity name="account" from="accountid" to="accountid" alias="reqAccount">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% endif %}
+{% endif %}
+<div id="catChartData-status" style="display:none;" aria-hidden="true">
+{%- if catRunStatus -%}
+{%- if user.roles contains "Cat_Internal Customer Persona Role" -%}{%- for item in CasesByStatusTile.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}{%- endif -%}
+{%- if user.roles contains "Cat_Dealer Persona Role" -%}
+{%- for item in statusDlrPending.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}
+{%- for item in statusDlrReqForAccount.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}
+{%- for item in statusDlrReqForContact.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}
+{%- for item in statusDlrRequestedBy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}
+{%- for item in statusDlrDealerLookup.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}
+{%- for item in statusDlrReqByHierarchy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.statuscode.label | default: item.statuscode.Label | default: item.statuscode | default: 'Unknown Status' | escape }}"></i>{%- endfor -%}
+{%- endif -%}
+{%- endif -%}
+</div>
+{% if catRunCsat %}
+{% capture csatSurveyLink %}
+<link-entity name="msfp_surveyresponse" from="regardingobjectid" to="incidentid" link-type="inner" alias="csatsr">
+  <attribute name="activityid" alias="csatresponseid" />
+  <attribute name="msfp_questionresponseslist" alias="csatanswers" />
+  <filter>
+    <condition attribute="msfp_submitdate" operator="not-null" />
+  </filter>
+</link-entity>
+{% endcapture %}
+                 {% if user.roles contains "Cat_Internal Customer Persona Role" %}
+{% capture csatTileFetch %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        
+        <filter type="and">
+
+            <condition
+                attribute="parentcaseid"
+                operator="null" />
+
+            <condition
+                attribute="cat_elevationtype"
+                operator="null" />
+
+            <condition
+                attribute="createdon"
+                operator="last-x-months"
+                value="12" />
+
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="ne"
+                value="100000006" />
+
+            {% if selectedCreatedFrom != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-after"
+                value="{{ selectedCreatedFrom | escape }}" />
+            {% endif %}
+
+            {% if selectedCreatedTo != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-before"
+                value="{{ selectedCreatedTo | escape }}" />
+            {% endif %}
+
+            {% if selectedStatusCsv != '' %}
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="in">
+
+                {% for statusValue in selectedStatusValues %}
+                    {% assign cleanStatusValue = statusValue | strip %}
+
+                    {% if cleanStatusValue != '' %}
+                    <value>{{ cleanStatusValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            {% if selectedDealerCodeCsv != '' %}
+            <condition
+                attribute="cat_dealercode"
+                operator="in">
+
+                {% for dealerCodeValue in selectedDealerCodeValues %}
+                    {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+                    {% if cleanDealerCodeValue != '' %}
+                    <value>{{ cleanDealerCodeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            {% if selectedProductCsv != '' %}
+            <condition
+                attribute="productid"
+                operator="in">
+
+                {% for productValue in selectedProductValues %}
+                    {% assign cleanProductValue = productValue | strip %}
+
+                    {% if cleanProductValue != '' %}
+                    <value>{{ cleanProductValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            {% if selectedSupportTypeCsv != '' %}
+            <condition
+                attribute="cat_supporttype_id"
+                operator="in">
+
+                {% for supportTypeValue in selectedSupportTypeValues %}
+                    {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+                    {% if cleanSupportTypeValue != '' %}
+                    <value>{{ cleanSupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            {% if selectedSecondarySupportTypeCsv != '' %}
+            <condition
+                attribute="cat_secondarysupporttype_id"
+                operator="in">
+
+                {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+                    {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+                    {% if cleanSecondarySupportTypeValue != '' %}
+                    <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            {% if selectedCaseOriginCsv != '' %}
+            <condition
+                attribute="caseorigincode"
+                operator="in">
+
+                {% for caseOriginValue in selectedCaseOriginValues %}
+                    {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+                    {% if cleanCaseOriginValue != '' %}
+                    <value>{{ cleanCaseOriginValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+        </filter>
+
+        {% if selectedPersonaCsv != '' %}
+        <link-entity
+            name="contact"
+            from="contactid"
+            to="cat_requestedfrom"
+            alias="csatpersonafilter"
+            link-type="inner">
+
+            <filter type="or">
+
+                {% for personaValue in selectedPersonaValues %}
+                    {% assign cleanPersonaValue = personaValue | strip %}
+
+                    {% if cleanPersonaValue != '' %}
+                    <condition
+                        attribute="cat_persona"
+                        operator="eq"
+                        value="{{ cleanPersonaValue | escape }}" />
+                    {% endif %}
+                {% endfor %}
+
+            </filter>
+
+        </link-entity>
+        {% endif %}
+
+    </entity>
+</fetch>
+{% endcapture %}
+{% assign csatSurveyLinkAfterFilter = '</filter>' | append: csatSurveyLink %}
+{% assign csatInternalSurveyQuery = csatTileFetch | replace_first: '</filter>', csatSurveyLinkAfterFilter %}
+{% fetchxml csatInternalSurveys %}{{ csatInternalSurveyQuery }}{% endfetchxml %}
+{% comment %} INTERNAL ONLY: the 12-month list above had ~1.2 lakh cases and timed out.
+
+The chart only needs a count per month, so count each month on the server (max 50,000 per count query). {% endcomment %}
+{% assign csatCountBody = csatTileFetch | replace_first: '<fetch version="1.0" mapping="logical" distinct="true">', '<fetch aggregate="true">' | replace_first: '<attribute name="incidentid" />', '<attribute name="incidentid" aggregate="count" alias="c" />' | replace_first: '<attribute name="createdon" />', '' | replace_first: '<filter type="and">', '<filter type="and">CATMONTHRANGE' %}
+{% assign csatM0 = now | date_add_months: -0 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM0 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt0 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM1 = now | date_add_months: -1 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM1 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM0 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt1 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM2 = now | date_add_months: -2 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM2 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM1 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt2 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM3 = now | date_add_months: -3 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM3 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM2 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt3 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM4 = now | date_add_months: -4 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM4 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM3 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt4 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM5 = now | date_add_months: -5 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM5 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM4 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt5 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM6 = now | date_add_months: -6 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM6 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM5 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt6 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM7 = now | date_add_months: -7 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM7 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM6 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt7 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM8 = now | date_add_months: -8 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM8 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM7 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt8 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM9 = now | date_add_months: -9 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM9 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM8 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt9 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM10 = now | date_add_months: -10 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM10 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM9 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt10 %}{{ csatQuery }}{% endfetchxml %}
+{% assign csatM11 = now | date_add_months: -11 | date: 'yyyy-MM' %}{% capture csatRange %}<condition attribute="createdon" operator="ge" value="{{ csatM11 }}-01T00:00:00Z" /><condition attribute="createdon" operator="lt" value="{{ csatM10 }}-01T00:00:00Z" />{% endcapture %}{% assign csatQuery = csatCountBody | replace: 'CATMONTHRANGE', csatRange %}{% fetchxml csatCnt11 %}{{ csatQuery }}{% endfetchxml %}
+{% endif %}
+
+{% if user.roles contains "Cat_Dealer Persona Role" %}
+
+{% fetchxml csatMyDealerAccounts %}
+<fetch version="1.0" mapping="logical" distinct="true">
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="cat_dealercode" />
+    <filter type="or">
+      <condition attribute="accountid" operator="eq-or-under" value="{{ user.parentcustomerid.id }}" />
+      <condition attribute="accountid" operator="eq-or-above" value="{{ user.parentcustomerid.id }}" />
+    </filter>
+  </entity>
+</fetch>
+{% endfetchxml %}
+{% capture csatMyDealerAccountIds %}{% for acc in csatMyDealerAccounts.results.entities %}<value>{{ acc.accountid }}</value>{% endfor %}{% endcapture %}
+{% capture csatMyDealerCodeValues %}{% for acc in csatMyDealerAccounts.results.entities %}{% if acc.cat_dealercode %}<value>{{ acc.cat_dealercode | escape }}</value>{% endif %}{% endfor %}{% endcapture %}
+{% capture csatDealerFilter %}
+{{ csatSurveyLink }}
+<filter type="or">
+  <condition attribute="cat_dealername" operator="null" />
+  {% if csatMyDealerAccountIds != '' %}<condition attribute="cat_dealername" operator="in">{{ csatMyDealerAccountIds }}</condition>{% endif %}
+</filter>
+<filter type="or">
+  <condition attribute="cat_dealercode" operator="null" />
+  {% if csatMyDealerCodeValues != '' %}<condition attribute="cat_dealercode" operator="in">{{ csatMyDealerCodeValues }}</condition>{% endif %}
+</filter>
+{% endcapture %}
+
+{% fetchxml csatDlrPending %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+       <filter type="and">
+
+    <condition
+        attribute="parentcaseid"
+        operator="null" />
+
+    <condition
+        attribute="cat_elevationtype"
+        operator="null" />
+
+    <condition
+        attribute="createdon"
+        operator="last-x-months"
+        value="12" />
+
+    <condition
+        attribute="cat_helpcenterstatus"
+        operator="ne"
+        value="100000006" />
+
+    {% if selectedCreatedFrom != '' %}
+    <condition
+        attribute="createdon"
+        operator="on-or-after"
+        value="{{ selectedCreatedFrom | escape }}" />
+    {% endif %}
+
+    {% if selectedCreatedTo != '' %}
+    <condition
+        attribute="createdon"
+        operator="on-or-before"
+        value="{{ selectedCreatedTo | escape }}" />
+    {% endif %}
+
+    {% if selectedStatusCsv != '' %}
+    <condition
+        attribute="cat_helpcenterstatus"
+        operator="in">
+
+        {% for statusValue in selectedStatusValues %}
+            {% assign cleanStatusValue = statusValue | strip %}
+
+            {% if cleanStatusValue != '' %}
+            <value>{{ cleanStatusValue | escape }}</value>
+            {% endif %}
+        {% endfor %}
+
+    </condition>
+    {% endif %}
+
+    {% if selectedDealerCodeCsv != '' %}
+    <condition
+        attribute="cat_dealercode"
+        operator="in">
+
+        {% for dealerCodeValue in selectedDealerCodeValues %}
+            {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+            {% if cleanDealerCodeValue != '' %}
+            <value>{{ cleanDealerCodeValue | escape }}</value>
+            {% endif %}
+        {% endfor %}
+
+    </condition>
+    {% endif %}
+
+    {% if selectedProductCsv != '' %}
+    <condition
+        attribute="productid"
+        operator="in">
+
+        {% for productValue in selectedProductValues %}
+            {% assign cleanProductValue = productValue | strip %}
+
+            {% if cleanProductValue != '' %}
+            <value>{{ cleanProductValue | escape }}</value>
+            {% endif %}
+        {% endfor %}
+
+    </condition>
+    {% endif %}
+
+    {% if selectedSupportTypeCsv != '' %}
+    <condition
+        attribute="cat_supporttype_id"
+        operator="in">
+
+        {% for supportTypeValue in selectedSupportTypeValues %}
+            {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+            {% if cleanSupportTypeValue != '' %}
+            <value>{{ cleanSupportTypeValue | escape }}</value>
+            {% endif %}
+        {% endfor %}
+
+    </condition>
+    {% endif %}
+
+    {% if selectedSecondarySupportTypeCsv != '' %}
+    <condition
+        attribute="cat_secondarysupporttype_id"
+        operator="in">
+
+        {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+            {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+            {% if cleanSecondarySupportTypeValue != '' %}
+            <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+            {% endif %}
+        {% endfor %}
+
+    </condition>
+    {% endif %}
+
+    {% if selectedCaseOriginCsv != '' %}
+    <condition
+        attribute="caseorigincode"
+        operator="in">
+
+        {% for caseOriginValue in selectedCaseOriginValues %}
+            {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+            {% if cleanCaseOriginValue != '' %}
+            <value>{{ cleanCaseOriginValue | escape }}</value>
+            {% endif %}
+        {% endfor %}
+
+    </condition>
+    {% endif %}
+
+</filter>
+        <link-entity name="account" from="accountid" to="customerid" alias="reqForAccount" link-type="outer">
+            <filter type="or">
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        <link-entity name="contact" from="contactid" to="customerid" alias="reqForContact" link-type="outer">
+            <link-entity name="account" from="accountid" to="parentcustomerid" alias="reqForContactAccount" link-type="outer">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+        <filter type="or">
+            <condition entityname="reqForAccount" attribute="accountid" operator="not-null"/>
+            <condition entityname="reqForContactAccount" attribute="accountid" operator="not-null"/>
+        </filter>
+        {% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="csatpendingpersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+{{ csatDealerFilter }}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml csatDlrReqForAccount %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        {% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="csataccountpersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+{{ csatDealerFilter }}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml csatDlrReqForContact %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity name="contact" from="contactid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+
+{% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="csatcontactpersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+
+{{ csatDealerFilter }}
+
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml csatDlrRequestedBy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+       <link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="csatrequestedbycontact"
+    link-type="inner">
+
+    <filter type="and">
+
+        <condition
+            attribute="parentcustomerid"
+            operator="eq"
+            value="{{ user.parentcustomerid.id }}" />
+
+        {% if selectedPersonaCsv != '' %}
+        <filter type="or">
+            {% for personaValue in selectedPersonaValues %}
+                {% assign cleanPersonaValue = personaValue | strip %}
+
+                {% if cleanPersonaValue != '' %}
+                <condition
+                    attribute="cat_persona"
+                    operator="eq"
+                    value="{{ cleanPersonaValue | escape }}" />
+                {% endif %}
+            {% endfor %}
+        </filter>
+        {% endif %}
+
+    </filter>
+
+</link-entity>
+
+{{ csatDealerFilter }}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml csatDlrDealerLookup %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="cat_dealername" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        {% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="csatdealerlookuppersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+{{ csatDealerFilter }}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml csatDlrReqByHierarchy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="createdon" operator="last-x-months" value="12" />
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="reqby">
+
+    {% if selectedPersonaCsv != '' %}
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+    {% endif %}
+
+    <link-entity
+        name="account"
+        from="accountid"
+        to="accountid"
+        alias="reqAccount">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+
+        {{ csatDealerFilter }}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% endif %}
+{% endif %}
+<div id="catChartData-csat" style="display:none;" aria-hidden="true" data-max="5" data-question="rf212224ff1de45398404babf165333db">
+{%- if catRunCsat -%}
+{%- if user.roles contains "Cat_Internal Customer Persona Role" -%}
+{%- for item in csatInternalSurveys.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- endif -%}
+{%- if user.roles contains "Cat_Dealer Persona Role" -%}
+{%- for item in csatDlrPending.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- for item in csatDlrReqForAccount.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- for item in csatDlrReqForContact.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- for item in csatDlrRequestedBy.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- for item in csatDlrDealerLookup.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- for item in csatDlrReqByHierarchy.results.entities -%}<i data-i="{{ item.incidentid }}" data-r="{{ item.csatresponseid }}" data-v="{{ item.createdon }}" data-q="{{ item.csatanswers | escape }}"></i>{%- endfor -%}
+{%- endif -%}
+{%- endif -%}
+</div>
+{% if catRunSla %}
+{% if user.roles contains "Cat_Internal Customer Persona Role" %}
+
+{% fetchxml MeetingSLATile %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+
+        <attribute name="incidentid" />
+        
+        <link-entity
+            name="cat_statustracker"
+            from="cat_case"
+            to="incidentid"
+            alias="tracker"
+            link-type="outer">
+
+            <attribute
+                name="createdon"
+                alias="trackercreatedon" />
+
+            <order
+                attribute="createdon"
+                descending="true" />
+
+        </link-entity>
+
+        <filter type="and">
+
+            <condition
+                attribute="parentcaseid"
+                operator="null" />
+
+            <condition
+                attribute="cat_elevationtype"
+                operator="null" />
+
+            <!-- Resolved -->
+            <condition
+                attribute="statecode"
+                operator="eq"
+                value="1" />
+
+            <!-- Exclude Not In Portal -->
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="ne"
+                value="100000006" />
+
+            <!-- Original 60-day tile scope -->
+            <condition
+                attribute="createdon"
+                operator="last-x-days"
+                value="60" />
+
+            <!-- Date Opened From -->
+            {% if selectedCreatedFrom != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-after"
+                value="{{ selectedCreatedFrom | escape }}" />
+            {% endif %}
+
+            <!-- Date Opened To -->
+            {% if selectedCreatedTo != '' %}
+            <condition
+                attribute="createdon"
+                operator="on-or-before"
+                value="{{ selectedCreatedTo | escape }}" />
+            {% endif %}
+
+            <!-- Status -->
+            {% if selectedStatusCsv != '' %}
+            <condition
+                attribute="cat_helpcenterstatus"
+                operator="in">
+
+                {% for statusValue in selectedStatusValues %}
+                    {% assign cleanStatusValue = statusValue | strip %}
+
+                    {% if cleanStatusValue != '' %}
+                    <value>{{ cleanStatusValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Dealer Code -->
+            {% if selectedDealerCodeCsv != '' %}
+            <condition
+                attribute="cat_dealercode"
+                operator="in">
+
+                {% for dealerCodeValue in selectedDealerCodeValues %}
+                    {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+                    {% if cleanDealerCodeValue != '' %}
+                    <value>{{ cleanDealerCodeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Product Technology -->
+            {% if selectedProductCsv != '' %}
+            <condition
+                attribute="productid"
+                operator="in">
+
+                {% for productValue in selectedProductValues %}
+                    {% assign cleanProductValue = productValue | strip %}
+
+                    {% if cleanProductValue != '' %}
+                    <value>{{ cleanProductValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Support Type -->
+            {% if selectedSupportTypeCsv != '' %}
+            <condition
+                attribute="cat_supporttype_id"
+                operator="in">
+
+                {% for supportTypeValue in selectedSupportTypeValues %}
+                    {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+                    {% if cleanSupportTypeValue != '' %}
+                    <value>{{ cleanSupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Secondary Support Type -->
+            {% if selectedSecondarySupportTypeCsv != '' %}
+            <condition
+                attribute="cat_secondarysupporttype_id"
+                operator="in">
+
+                {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+                    {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+                    {% if cleanSecondarySupportTypeValue != '' %}
+                    <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+            <!-- Case Origin -->
+            {% if selectedCaseOriginCsv != '' %}
+            <condition
+                attribute="caseorigincode"
+                operator="in">
+
+                {% for caseOriginValue in selectedCaseOriginValues %}
+                    {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+                    {% if cleanCaseOriginValue != '' %}
+                    <value>{{ cleanCaseOriginValue | escape }}</value>
+                    {% endif %}
+                {% endfor %}
+
+            </condition>
+            {% endif %}
+
+        </filter>
+
+        <!-- Requested From Persona -->
+        {% if selectedPersonaCsv != '' %}
+        <link-entity
+            name="contact"
+            from="contactid"
+            to="cat_requestedfrom"
+            alias="slainternalpersona"
+            link-type="inner">
+
+            <filter type="or">
+
+                {% for personaValue in selectedPersonaValues %}
+                    {% assign cleanPersonaValue = personaValue | strip %}
+
+                    {% if cleanPersonaValue != '' %}
+                    <condition
+                        attribute="cat_persona"
+                        operator="eq"
+                        value="{{ cleanPersonaValue | escape }}" />
+                    {% endif %}
+                {% endfor %}
+
+            </filter>
+
+        </link-entity>
+        {% endif %}
+
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+
+{% endif %}
+
+{% if user.roles contains "Cat_Dealer Persona Role" %}
+
+{% fetchxml slaDlrPending %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <link-entity name="cat_statustracker" from="cat_case" to="incidentid" alias="tracker" link-type="outer">
+            <attribute name="createdon" alias="trackercreatedon" />
+            
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="1"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-days" value="60" />
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" alias="reqForAccount" link-type="outer">
+            <filter type="or">
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        <link-entity name="contact" from="contactid" to="customerid" alias="reqForContact" link-type="outer">
+            <link-entity name="account" from="accountid" to="parentcustomerid" alias="reqForContactAccount" link-type="outer">
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+        <filter type="or">
+            <condition entityname="reqForAccount" attribute="accountid" operator="not-null"/>
+            <condition entityname="reqForContactAccount" attribute="accountid" operator="not-null"/>
+        </filter>
+        {% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="slapendingpersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml slaDlrReqForAccount %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <link-entity name="cat_statustracker" from="cat_case" to="incidentid" alias="tracker" link-type="outer">
+            <attribute name="createdon" alias="trackercreatedon" />
+            
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="1"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-days" value="60" />
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity name="account" from="accountid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+        {% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="slaaccountpersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml slaDlrReqForContact %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <link-entity name="cat_statustracker" from="cat_case" to="incidentid" alias="tracker" link-type="outer">
+            <attribute name="createdon" alias="trackercreatedon" />
+            
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="1"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-days" value="60" />
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity name="contact" from="contactid" to="customerid" link-type="inner">
+            <filter>
+                <condition attribute="parentcustomerid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            </filter>
+        </link-entity>
+{% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="slacontactpersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml slaDlrRequestedBy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <link-entity name="cat_statustracker" from="cat_case" to="incidentid" alias="tracker" link-type="outer">
+            <attribute name="createdon" alias="trackercreatedon" />
+            
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="1"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-days" value="60" />
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="slarequestedbycontact"
+    link-type="inner">
+
+    <filter type="and">
+
+        <condition
+            attribute="parentcustomerid"
+            operator="eq"
+            value="{{ user.parentcustomerid.id }}" />
+
+        {% if selectedPersonaCsv != '' %}
+        <filter type="or">
+
+            {% for personaValue in selectedPersonaValues %}
+                {% assign cleanPersonaValue = personaValue | strip %}
+
+                {% if cleanPersonaValue != '' %}
+                <condition
+                    attribute="cat_persona"
+                    operator="eq"
+                    value="{{ cleanPersonaValue | escape }}" />
+                {% endif %}
+            {% endfor %}
+
+        </filter>
+        {% endif %}
+
+    </filter>
+
+</link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml slaDlrDealerLookup %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <link-entity name="cat_statustracker" from="cat_case" to="incidentid" alias="tracker" link-type="outer">
+            <attribute name="createdon" alias="trackercreatedon" />
+            
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            <condition attribute="statecode" operator="eq" value="1"/>
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition attribute="createdon" operator="last-x-days" value="60" />
+            <condition attribute="cat_dealername" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+
+        {% if selectedPersonaCsv != '' %}
+<link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="sladealerlookuppersona"
+    link-type="inner">
+
+    <filter type="or">
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+    </filter>
+
+</link-entity>
+{% endif %}
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% fetchxml slaDlrReqByHierarchy %}
+<fetch version="1.0" mapping="logical" distinct="true">
+    <entity name="incident">
+        <attribute name="incidentid" />
+        <attribute name="createdon" />
+        <link-entity name="cat_statustracker" from="cat_case" to="incidentid" alias="tracker" link-type="outer">
+            <attribute name="createdon" alias="trackercreatedon" />
+            
+        </link-entity>
+        <filter type="and">
+            <condition attribute="parentcaseid" operator="null"/>
+            <condition attribute="cat_elevationtype" operator="null"/>
+            
+            <condition attribute="cat_helpcenterstatus" operator="ne" value="100000006"/>
+            <condition
+    attribute="statecode"
+    operator="eq"
+    value="1" />
+
+<condition
+    attribute="createdon"
+    operator="last-x-days"
+    value="60" />
+            {% if selectedCreatedFrom != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-after"
+    value="{{ selectedCreatedFrom | escape }}" />
+{% endif %}
+
+{% if selectedCreatedTo != '' %}
+<condition
+    attribute="createdon"
+    operator="on-or-before"
+    value="{{ selectedCreatedTo | escape }}" />
+{% endif %}
+
+{% if selectedStatusCsv != '' %}
+<condition
+    attribute="cat_helpcenterstatus"
+    operator="in">
+
+    {% for statusValue in selectedStatusValues %}
+        {% assign cleanStatusValue = statusValue | strip %}
+
+        {% if cleanStatusValue != '' %}
+        <value>{{ cleanStatusValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedDealerCodeCsv != '' %}
+<condition
+    attribute="cat_dealercode"
+    operator="in">
+
+    {% for dealerCodeValue in selectedDealerCodeValues %}
+        {% assign cleanDealerCodeValue = dealerCodeValue | strip %}
+
+        {% if cleanDealerCodeValue != '' %}
+        <value>{{ cleanDealerCodeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedProductCsv != '' %}
+<condition
+    attribute="productid"
+    operator="in">
+
+    {% for productValue in selectedProductValues %}
+        {% assign cleanProductValue = productValue | strip %}
+
+        {% if cleanProductValue != '' %}
+        <value>{{ cleanProductValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSupportTypeCsv != '' %}
+<condition
+    attribute="cat_supporttype_id"
+    operator="in">
+
+    {% for supportTypeValue in selectedSupportTypeValues %}
+        {% assign cleanSupportTypeValue = supportTypeValue | strip %}
+
+        {% if cleanSupportTypeValue != '' %}
+        <value>{{ cleanSupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedSecondarySupportTypeCsv != '' %}
+<condition
+    attribute="cat_secondarysupporttype_id"
+    operator="in">
+
+    {% for secondarySupportTypeValue in selectedSecondarySupportTypeValues %}
+        {% assign cleanSecondarySupportTypeValue = secondarySupportTypeValue | strip %}
+
+        {% if cleanSecondarySupportTypeValue != '' %}
+        <value>{{ cleanSecondarySupportTypeValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+
+{% if selectedCaseOriginCsv != '' %}
+<condition
+    attribute="caseorigincode"
+    operator="in">
+
+    {% for caseOriginValue in selectedCaseOriginValues %}
+        {% assign cleanCaseOriginValue = caseOriginValue | strip %}
+
+        {% if cleanCaseOriginValue != '' %}
+        <value>{{ cleanCaseOriginValue | escape }}</value>
+        {% endif %}
+    {% endfor %}
+
+</condition>
+{% endif %}
+        </filter>
+        <link-entity
+    name="contact"
+    from="contactid"
+    to="cat_requestedfrom"
+    alias="reqby">
+
+    {% if selectedPersonaCsv != '' %}
+    <filter type="or">
+
+        {% for personaValue in selectedPersonaValues %}
+            {% assign cleanPersonaValue = personaValue | strip %}
+
+            {% if cleanPersonaValue != '' %}
+            <condition
+                attribute="cat_persona"
+                operator="eq"
+                value="{{ cleanPersonaValue | escape }}" />
+            {% endif %}
+        {% endfor %}
+
+    </filter>
+    {% endif %}
+
+    <link-entity
+        name="account"
+        from="accountid"
+        to="accountid"
+        alias="reqAccount">
+            
+                <filter type="or">
+                    <condition attribute="accountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                    <condition attribute="parentaccountid" operator="eq" value="{{ user.parentcustomerid.id }}"/>
+                </filter>
+            </link-entity>
+        </link-entity>
+    </entity>
+</fetch>
+{% endfetchxml %}
+
+{% endif %}
+{% endif %}
+<div id="catChartData-sla" style="display:none;" aria-hidden="true">
+{%- if catRunSla -%}
+{%- if user.roles contains "Cat_Internal Customer Persona Role" -%}{%- for item in MeetingSLATile.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}{%- endif -%}
+{%- if user.roles contains "Cat_Dealer Persona Role" -%}
+{%- for item in slaDlrPending.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}
+{%- for item in slaDlrReqForAccount.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}
+{%- for item in slaDlrReqForContact.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}
+{%- for item in slaDlrRequestedBy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}
+{%- for item in slaDlrDealerLookup.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}
+{%- for item in slaDlrReqByHierarchy.results.entities -%}<i data-i="{{ item.incidentid }}" data-v="{{ item.trackercreatedon }}"></i>{%- endfor -%}
+{%- endif -%}
+{%- endif -%}
+</div>
