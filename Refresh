@@ -1,0 +1,86 @@
+// ===== Live email status updates =====
+let emailStatusWatchTimer = null;
+const EMAIL_STATUS_PENDING = [6, 7];      // 6 = Pending Send, 7 = Sending
+const EMAIL_STATUS_POLL_MS = 10000;       // check every 10 seconds
+const EMAIL_STATUS_MAX_MINUTES = 15;      // give up after 15 minutes
+
+function stopEmailStatusWatch() {
+    clearInterval(emailStatusWatchTimer);
+    emailStatusWatchTimer = null;
+}
+
+function startEmailStatusWatch(caseId, isMobile) {
+    stopEmailStatusWatch();
+
+    const getRecords = function () {
+        return (isMobile ? mobileEmailRecords : emailFeedRecords) || [];
+    };
+    const hasPending = function () {
+        return getRecords().some(function (r) {
+            return EMAIL_STATUS_PENDING.indexOf(r.statuscode) !== -1;
+        });
+    };
+
+    if (!hasPending()) return;            // nothing to watch
+
+    const startedAt = Date.now();
+    let busy = false;
+
+    emailStatusWatchTimer = setInterval(function () {
+
+        const feedOpen = isMobile
+            ? $("#mobileEmailFeed_" + caseId).length > 0
+            : $("#emailFeedDrawer").is(":visible");
+
+        if (!feedOpen ||
+            Date.now() - startedAt > EMAIL_STATUS_MAX_MINUTES * 60000 ||
+            !hasPending()) {
+            stopEmailStatusWatch();
+            return;
+        }
+
+        if (busy) return;
+        busy = true;
+
+        // harmless random condition so an older cached result is never returned
+        const g = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : "00000000-0000-0000-0000-" + String(Date.now()).slice(-12).padStart(12, "0");
+
+        safeAjax({
+            type: "GET",
+            headers: { "Cache-Control": "no-cache" },
+            url:
+                "/_api/emails?$select=activityid,statuscode" +
+                "&$filter=_regardingobjectid_value eq " + caseId +
+                " and activityid ne " + g,
+
+            success: function (res) {
+                (res.value || []).forEach(function (fresh) {
+                    const rec = getRecords().find(function (r) {
+                        return normalizeGuid(r.activityid) === normalizeGuid(fresh.activityid);
+                    });
+                    if (!rec || rec.statuscode === fresh.statuscode) return;
+
+                    const label =
+                        fresh["statuscode@OData.Community.Display.V1.FormattedValue"] || "-";
+
+                    rec.statuscode = fresh.statuscode;
+                    rec["statuscode@OData.Community.Display.V1.FormattedValue"] = label;
+
+                    if (isMobile) {
+                        $('.mobile-email-row[data-emailid="' + rec.activityid + '"] .mobile-email-status')
+                            .text(label);
+                    } else {
+                        // Status is the 6th column (index 5)
+                        $('.email-feed-row[data-emailid="' + rec.activityid + '"] td')
+                            .eq(5).text(label);
+                    }
+                });
+            },
+            complete: function () { busy = false; }
+        });
+
+    }, EMAIL_STATUS_POLL_MS);
+}
+// ===== END live email status updates =====
