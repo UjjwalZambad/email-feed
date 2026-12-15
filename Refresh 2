@@ -1,0 +1,91 @@
+let emailStatusWatchTimer = null;
+const EMAIL_STATUS_PENDING = [6, 7];      // Pending Send, Sending
+const EMAIL_STATUS_POLL_MS = 10000;
+const EMAIL_STATUS_MAX_MINUTES = 15;
+
+function stopEmailStatusWatch() {
+    clearInterval(emailStatusWatchTimer);
+    emailStatusWatchTimer = null;
+}
+
+function startEmailStatusWatch(panel, caseId, page, records) {
+    stopEmailStatusWatch();
+
+    const hasPending = function () {
+        return records.some(function (r) {
+            return EMAIL_STATUS_PENDING.indexOf(r.statuscode) !== -1;
+        });
+    };
+    if (!hasPending()) return;
+
+    const startedAt = Date.now();
+    let busy = false;
+    let failures = 0;
+
+    emailStatusWatchTimer = setInterval(function () {
+
+        if (
+            !panel.is(":visible") ||
+            panel.find(".email-grid").length === 0 ||
+            Date.now() - startedAt > EMAIL_STATUS_MAX_MINUTES * 60000 ||
+            !hasPending()
+        ) {
+            stopEmailStatusWatch();
+            return;
+        }
+
+        if (busy) return;
+        busy = true;
+
+        safeAjax({
+            type: "GET",
+            headers: { "Accept": "application/json", "Cache-Control": "no-cache" },
+            // same column list as the grid query (a shorter $select gets a 403 on this portal)
+            url:
+                "/_api/emails" +
+                "?$select=activityid,subject,description,createdon,sender,torecipients,statuscode" +
+                "&$filter=_regardingobjectid_value eq " + caseId +
+                "&$orderby=createdon desc",
+
+            success: function (res) {
+                failures = 0;
+                const latest = res.value || [];
+
+                const ids = function (a) {
+                    return a.map(function (r) { return r.activityid; }).sort().join(",");
+                };
+
+                // A row was added or removed: rebuild once, on the same page
+                if (ids(latest) !== ids(records)) {
+                    stopEmailStatusWatch();
+                    const lastPage = Math.max(1, Math.ceil(latest.length / PAGE_SIZE));
+                    loadCaseEmailsGrid(panel, caseId, Math.min(page, lastPage));
+                    return;
+                }
+
+                // Otherwise only update the Status cell of rows that changed
+                latest.forEach(function (n) {
+                    const rec = records.find(function (r) {
+                        return r.activityid === n.activityid;
+                    });
+                    if (!rec || rec.statuscode === n.statuscode) return;
+
+                    rec.statuscode = n.statuscode;
+                    const label =
+                        n["statuscode@OData.Community.Display.V1.FormattedValue"] || "-";
+
+                    panel
+                        .find('.email-feed-row[data-emailid="' + n.activityid + '"] td')
+                        .eq(5)                // Status is the 6th column
+                        .text(label);
+                });
+            },
+
+            error: function () {
+                failures++;
+                if (failures >= 3) stopEmailStatusWatch();
+            }
+        }).always(function () { busy = false; });
+
+    }, EMAIL_STATUS_POLL_MS);
+}
